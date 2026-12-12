@@ -113,6 +113,20 @@ ROOM_NOTE = ("\n\n---\nYou are @{name} in a shared room with {others}. Your repl
              "To send separate messages in one reply, start each one on a new line with its own @mention.")
 
 
+CONTINUE_NOTE = ("[router] Your last step failed with a provider error before you finished. Continue the same "
+                 "work from where you stopped and reply to the room message above when you are done.")
+
+
+def classify(error: str) -> str:
+    """quota: a rolling usage window (wait minutes); transient: retry soon; other: give up."""
+    low = error.lower()
+    if "quota" in low or "429" in error or "rate limit" in low or "too many requests" in low:
+        return "quota"
+    if '"isretryable": true' in low or "timeout" in low or "econnreset" in low or "503" in error or "502" in error:
+        return "transient"
+    return "other"
+
+
 def split_messages(text: str, names: list[str]) -> list[str]:
     """Split one reply into room messages: a new message starts at every line that begins
     with @<name>. BAND seats can post several messages in a turn; this is the stand-in.
@@ -140,6 +154,7 @@ class Room:
         self.nudged: set[str] = set()
         self.started = time.time()
         self.turn_usage: dict = {}
+        self.state_file = out.with_name(out.stem + ".state.json")
 
     # ------------------------------------------------------------------ recording
     def record(self, ev: dict) -> None:
@@ -150,6 +165,20 @@ class Room:
         tmp = self.out.with_suffix(".tmp")
         tmp.write_text(json.dumps({"format": "cleanroom-transcript-v1", "events": self.events}, indent=1))
         tmp.replace(self.out)
+        state = {"sessions": self.sessions, "queue": list(self.queue), "tokens": self.tokens, "turns": self.turns,
+                 "nudged": sorted(self.nudged), "elapsed": time.time() - self.started}
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1))
+        tmp.replace(self.state_file)
+
+    def load(self) -> None:
+        """--resume: pick the room up where a stopped run left it (same seats, same sessions)."""
+        st = json.loads(self.state_file.read_text())
+        self.events = json.loads(self.out.read_text())["events"]
+        self.sessions, self.tokens, self.turns = st["sessions"], st["tokens"], st["turns"]
+        self.queue = deque(tuple(q) for q in st["queue"])
+        self.nudged = set(st["nudged"])
+        self.started = time.time() - st["elapsed"]
 
     def post(self, sender: str, text: str, usage: dict | None = None) -> list[str]:
         names = list(self.seats) + [self.human]
@@ -167,30 +196,45 @@ class Room:
     def turn(self, seat: str, sender: str, text: str) -> str:
         others = ", ".join("@" + n for n in self.seats if n != seat)
         prompt = f"[room] @{sender} wrote:\n\n{text}" + ROOM_NOTE.format(name=seat, others=others)
-        cmd = ["opencode", "run", "--format", "json", "--dir", str(self.seats[seat])]
-        if seat in self.sessions:
-            cmd += ["-s", self.sessions[seat]]
-        cmd.append(prompt)
         env = seat_env(self.seats[seat])
-        for attempt in range(3):
+        waited, attempt = 0, 0
+        while True:
+            # Build the command on every attempt: once the first attempt has opened a session, a
+            # retry must continue that session (its work and the message are already in it).
+            cmd = ["opencode", "run", "--format", "json", "--dir", str(self.seats[seat])]
+            fresh = seat not in self.sessions
+            if not fresh:
+                cmd += ["-s", self.sessions[seat]]
+            cmd.append(prompt)
             proc = subprocess.Popen(cmd, cwd=self.seats[seat], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, env=env, start_new_session=True)
             try:
-                out, err = proc.communicate(timeout=self.args.turn_timeout)
+                out, _ = proc.communicate(timeout=self.args.turn_timeout)
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
-                out, err = proc.communicate()
+                out, _ = proc.communicate()
                 self.record({"kind": "message", "sender": "system",
                              "text": f"[router] {seat} turn timed out after {self.args.turn_timeout}s"})
             reply, error = self.parse(seat, out)
-            retryable = any(k in error for k in ("429", '"isRetryable": true', "Timeout", "ECONNRESET"))
-            if error and retryable and attempt < 2:
-                time.sleep(20 * (attempt + 1))
-                continue
-            if error:
+            if not error:
+                return reply
+            attempt += 1
+            kind = classify(error)
+            if kind == "quota" and waited < self.args.quota_wait:
+                pause = min(600, self.args.retry_base * 2 ** min(attempt - 1, 4), self.args.quota_wait - waited)
+            elif kind == "transient" and attempt < 3:
+                pause = self.args.retry_base // 3 * attempt
+            else:
                 self.record({"kind": "message", "sender": "system", "text": f"[router] {seat} error: {error[:300]}"})
-            return reply
-        return ""
+                return reply
+            self.record({"kind": "message", "sender": "system",
+                         "text": f"[router] {seat}: provider {kind} limit, waiting {pause}s, then continuing"})
+            self.save()
+            print(f"  {seat}: {kind} error, waiting {pause}s (waited {waited}s so far)", flush=True)
+            time.sleep(pause)
+            waited += pause or 1  # a zero pause (tests) must still use up the budget
+            if seat in self.sessions:
+                prompt = CONTINUE_NOTE
 
     def parse(self, seat: str, out: str) -> tuple[str, str]:
         texts, error = [], ""
@@ -226,8 +270,12 @@ class Room:
         return "\n".join(x for x in texts if x.strip()).strip(), error
 
     # ------------------------------------------------------------------ main loop
-    def run(self, dispatch: str) -> int:
-        self.post(self.human, dispatch)
+    def run(self, dispatch: str | None) -> int:
+        if dispatch is None:  # resumed
+            self.record({"kind": "message", "sender": "system",
+                         "text": f"[router] resumed with {len(self.queue)} queued message(s)"})
+        else:
+            self.post(self.human, dispatch)
         self.save()
         while self.queue:
             if self.turns >= self.args.max_turns:
@@ -279,12 +327,23 @@ def main() -> int:
     ap.add_argument("--turn-timeout", type=int, default=900)
     ap.add_argument("--wall", type=int, default=9000, help="seconds")
     ap.add_argument("--max-tokens", type=int, default=6_000_000)
+    ap.add_argument("--quota-wait", type=int, default=3600,
+                    help="seconds one turn may wait out provider rate limits before it gives up")
+    ap.add_argument("--retry-base", type=int, default=60, help="first rate-limit pause in seconds; doubles up to 600")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue a stopped run from --out and its .state.json (the dispatch is not re-sent)")
     args = ap.parse_args()
     dispatch = args.dispatch.read_text()
     if not re.match(r"\s*@\w+\s+JOB\b", dispatch):
         print("USAGE the dispatch must start with '@Foreman JOB'")
         return 3
     room = Room(args.root.resolve(), args.out.resolve(), args)
+    if args.resume:
+        if not (room.out.is_file() and room.state_file.is_file()):
+            print(f"USAGE --resume needs {room.out} and {room.state_file}")
+            return 3
+        room.load()
+        dispatch = None
     problems = preflight(room.seats)
     if problems:
         print("PREFLIGHT FAIL " + "; ".join(problems))

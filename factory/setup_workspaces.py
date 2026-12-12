@@ -69,6 +69,7 @@ esac
 CARDS = {
     "foreman": """# Command card: Foreman
 Run every factory script through `bin/fx`, which loads this workspace's keys.
+This card and each script's `--help` are all you need: do not read the factory scripts' source, which only costs time and context.
 Never print, cat or echo anything under .keys or {root}/artifacts.
 
 | Step | Command |
@@ -86,6 +87,7 @@ Send the Examiner only the `url=` and `reset=` lines that `svc.py up` prints. Ne
 """,
     "examiner": """# Command card: Examiner
 Run every factory script through `bin/fx`, which loads this workspace's keys.
+This card and each script's `--help` are all you need: do not read the factory scripts' source, which only costs time and context.
 Never print, cat or echo anything under .keys.
 
 | Step | Command |
@@ -103,6 +105,7 @@ Never print, cat or echo anything under .keys.
 Post only the `[SEALED-HASH]` and `[SEALED-OPEN]` lines and runner summaries. Never probe bodies.
 """,
     "builder": """# Command card: Builder
+The factory scripts in this repo belong to the factory, not to the product: do not read or change them.
 
 | Step | Command |
 |---|---|

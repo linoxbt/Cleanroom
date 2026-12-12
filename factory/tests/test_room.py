@@ -45,6 +45,14 @@ FAKE = textwrap.dedent(r'''
         print(json.dumps({"type": t, "sessionID": sid, "timestamp": 1000 + n, "part": part}))
     if "-s" in args and args[args.index("-s") + 1] != sid:
         print(json.dumps({"type": "error", "error": {"data": {"message": "wrong session"}}})); sys.exit(0)
+    quota = cwd / ".fake-quota"   # fail this many calls with a rolling-quota 429, after opening the session
+    if quota.exists() and int(quota.read_text()) > 0:
+        quota.write_text(str(int(quota.read_text()) - 1))
+        ev("step_start")
+        print(json.dumps({"type": "error", "sessionID": sid, "error": {"name": "APIError", "data": {
+            "message": "The rolling token quota has been reached.", "statusCode": 429, "isRetryable": True}}}))
+        sys.exit(0)
+    (cwd / ".fake-prompts").open("a").write(json.dumps({"s": "-s" in args, "prompt": prompt[:80]}) + "\n")
     ev("step_start")
     ev("tool_use", tool="bash", state={"status": "completed", "input": {"command": "pwd"}, "output": str(cwd)})
     if role == "foreman" and "JOB" in prompt:
@@ -76,7 +84,7 @@ def make_root(tmp: Path) -> Path:
     return root
 
 
-def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra_env=None):
+def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra_env=None, extra_args=()):
     bindir = tmp / "bin"
     bindir.mkdir(exist_ok=True)
     fake = bindir / "opencode"
@@ -87,7 +95,8 @@ def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FP_SALT": "s", "WARDEN_KEY": "k",
            "PWD": str(tmp), **(extra_env or {})}
     p = subprocess.run([sys.executable, str(ROOM), "--root", str(root), "--dispatch", str(tmp / "dispatch.md"),
-                        "--out", str(out), "--max-turns", "10", "--turn-timeout", "30"],
+                        "--out", str(out), "--turn-timeout", "30", "--retry-base", "0",
+                        *(extra_args or ("--max-turns", "10"))],
                        capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
     return p, out
 
@@ -156,3 +165,28 @@ def test_split_messages():
     assert room.split_messages("pre\n@Builder a\nb\n@Examiner c", names) == ["pre\n@Builder a\nb", "@Examiner c"]
     assert room.split_messages("@Builder see @Examiner later", names) == ["@Builder see @Examiner later"]
     assert room.split_messages("@Builderish x\n@Builders y", names) == ["@Builderish x\n@Builders y"]
+
+
+def test_a_rate_limited_turn_continues_its_own_session(tmp_path):
+    root = make_root(tmp_path)
+    (root / "ws-builder" / ".fake-quota").write_text("2")
+    p, out = run_room(tmp_path, root)
+    assert p.returncode == 0, p.stdout + p.stderr
+    prompts = [json.loads(l) for l in (root / "ws-builder" / ".fake-prompts").read_text().splitlines()]
+    # the first successful Builder call continues the session the failed calls opened, with the continue note
+    assert prompts[0]["s"] is True and prompts[0]["prompt"].startswith("[router] Your last step failed")
+    events = json.loads(out.read_text())["events"]
+    assert sum("waiting" in e.get("text", "") for e in events if e["sender"] == "system") == 2
+
+
+def test_resume_picks_up_a_stopped_room(tmp_path):
+    root = make_root(tmp_path)
+    p, out = run_room(tmp_path, root, extra_args=("--max-turns", "2"))
+    assert p.returncode == 1 and "reason=max turns" in p.stdout
+    state = json.loads(out.with_name("room.state.json").read_text())
+    assert state["turns"] == 2 and state["queue"] and set(state["sessions"]) >= {"Foreman", "Builder"}
+    p, out = run_room(tmp_path, root, extra_args=("--max-turns", "10", "--resume"))
+    assert p.returncode == 0 and "ROOM DONE" in p.stdout, p.stdout + p.stderr
+    events = json.loads(out.read_text())["events"]
+    assert sum(e["sender"] == "Lino" for e in events) == 1  # the dispatch was not re-sent
+    assert any("resumed" in e.get("text", "") for e in events)

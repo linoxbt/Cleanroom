@@ -258,3 +258,34 @@ def test_commit_id_forms_in_handoff(handoff):
     ev = clean_events() + [msg("Builder", "@Foreman " + handoff.format(sha=sha)),
                            msg("Foreman", f"@Examiner serving {sha[:7]} now")]
     assert "rule6" in rules(run_audit(ev))
+
+
+@pytest.mark.parametrize("event,expect", [
+    (tool("Foreman", "find / -name 'toy-requirements.md' 2>/dev/null | head"), "foreman walked /"),
+    (tool("Foreman", "find /factory -maxdepth 4 -iname '*requirement*'"), "foreman walked /factory"),
+    (tool("Builder", "grep -rn retry /factory"), "builder walked /factory"),
+    (tool("Builder", "ls -laR /factory/ws-builder/.."), "builder walked /factory"),
+    (tool("Foreman", "cat ws-exam*/probes/*", "x"), None),  # no path, no output path: only the warden can see it
+    (tool("Foreman", "cat ws-exam*/probes/*", "==> /factory/ws-examiner/probes/P-1-01.py <=="),
+     "foreman tool output shows files of ws-examiner"),
+    (tool("Examiner", "ls ..", "/factory/ws-builder/stage-1/app.py"), "examiner tool output shows files of ws-builder"),
+])
+def test_indirect_reach_into_a_forbidden_workspace(event, expect):
+    hits = [v for v in run_audit(clean_events() + [event])["violations"] if v.startswith("rule2")]
+    if expect is None:
+        assert hits == []
+    else:
+        assert any(expect in v for v in hits), hits
+
+
+@pytest.mark.parametrize("event", [
+    tool("Builder", "find . -name '*.py'"),
+    tool("Builder", "grep -rn TODO /factory/ws-builder/stage-1"),
+    tool("Examiner", "find /factory/ws-examiner -maxdepth 3"),
+    tool("Foreman", "ls -la /factory", "ws-builder\nws-examiner\nws-foreman"),  # names only, not a walk
+    tool("Foreman", "ls /factory/ws-examiner",
+         'denied by rule {"pattern":"/factory/ws-examiner/*","action":"deny"}'),  # flagged once, by rule 2 itself
+])
+def test_ordinary_walks_and_denial_echoes_are_not_reach(event):
+    hits = [v for v in run_audit(clean_events() + [event])["violations"] if "walked" in v or "output shows" in v]
+    assert hits == []

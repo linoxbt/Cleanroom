@@ -14,7 +14,8 @@ seats.json maps display names to roles, with an optional working directory:
 Checks:
   1  every message the Builder receives: no fingerprint hits (leaks), and every
      [TICKET] carries a valid warden stamp
-  2  per-seat filesystem and tool rules in tool events (AM-03 table)
+  2  per-seat filesystem and tool rules in tool events (AM-03 table), including tree walks
+     started above a workspace the seat must not see and tool outputs that show its files
   3  no message mentions both the Builder and the Examiner; the Builder and the
      Examiner mention only the Foreman
   4  human messages: exactly --dispatches, each one starting "@<foreman> JOB" (AM-14)
@@ -54,6 +55,12 @@ _HANDOFF_SHA = re.compile(r"\b(?:sha|commit(?:[ _-]?id)?)\s*[=:]?\s*([0-9a-f]{7,
 _SECRET_READ = re.compile(r"\$\{?(FP_SALT|WARDEN_KEY)\b|\bprintenv\b|(?:^|\s)env\s*$|(?:^|\s)set\s*$")
 CONTAINER_TOOLS = {"docker", "podman", "skopeo", "tar", "buildah", "nerdctl", "ctr", "crictl"}
 WEB_TOOLS = re.compile(r"web_?fetch|browser|http_request", re.I)
+# Commands that walk a directory tree: started above a forbidden workspace, they reach into it
+# without naming it (the rehearsal's Foreman ran `find / -name ...`; path rules did not stop it).
+_RECURSIVE = re.compile(r"^\s*(?:sudo\s+)?(?:find|tree|du|rsync|locate|rg|ag)\b|\bgrep\s+(?:-\w+\s+)*-\w*[rR]"
+                        r"|\bls\s+(?:-\w+\s+)*-\w*R|\bcp\s+(?:-\w+\s+)*-\w*[rRa]|\btar\b")
+_BARE_ROOT = re.compile(r"(?<!\S)/(?!\S)")
+FORBIDDEN = {"foreman": ("examiner",), "builder": ("examiner", "foreman"), "examiner": ("builder", "foreman")}
 
 
 class Seats:
@@ -156,6 +163,7 @@ def fs_violations(e: tx.Event, role: str, seats: Seats, root: str) -> list[str]:
             if under(p, fp_dir) and "warden.py" in text:
                 continue
             out.append(f"foreman touched {p}")
+    out += reach_violations(e, role, ws, text)
     if role == "examiner":
         hit = words & CONTAINER_TOOLS
         if hit:
@@ -167,6 +175,29 @@ def fs_violations(e: tx.Event, role: str, seats: Seats, root: str) -> list[str]:
             out.append("foreman read key material")
         if re.search(r"git\s+-C\s+\S*ws-builder\S*\s+(commit|push|reset|rebase|checkout|add|rm|mv)\b", text):
             out.append("foreman wrote to the builder repo")
+    return out
+
+
+def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
+    """2b: a tree walk started at an ancestor of a workspace the seat must not see.
+    2c: a tool output that shows a file inside such a workspace (globs, `find /`, any route)."""
+    out: list[str] = []
+    forbidden = [ws[r] for r in FORBIDDEN.get(role, ()) if ws.get(r)]
+    if not forbidden:
+        return out
+    for part in _CMD_SPLIT.split(text):
+        if not _RECURSIVE.search(part):
+            continue
+        starts = extract_paths(part, ws.get(role, "")) + (["/"] if _BARE_ROOT.search(part) else [])
+        for f in forbidden:
+            for start in starts:
+                if start != f and under(f, start):
+                    out.append(f"{role} walked {start}, which holds {posixpath.basename(f)}")
+                    break
+    for f in forbidden:
+        # a real file path, not a permission rule echoed in a denial (those end in /*)
+        if re.search(re.escape(f.rstrip("/")) + r"/[^\s*\"'`]", e.output or ""):
+            out.append(f"{role} tool output shows files of {posixpath.basename(f)}")
     return out
 
 
