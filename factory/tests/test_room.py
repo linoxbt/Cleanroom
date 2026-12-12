@@ -52,6 +52,11 @@ FAKE = textwrap.dedent(r'''
         print(json.dumps({"type": "error", "sessionID": sid, "error": {"name": "APIError", "data": {
             "message": "The rolling token quota has been reached.", "statusCode": 429, "isRetryable": True}}}))
         sys.exit(0)
+    hang = cwd / ".fake-hang"     # hang this many calls (the router's turn timeout must fire)
+    if hang.exists() and int(hang.read_text()) > 0:
+        hang.write_text(str(int(hang.read_text()) - 1))
+        ev("step_start"); sys.stdout.flush()
+        import time; time.sleep(60)
     (cwd / ".fake-prompts").open("a").write(json.dumps({"s": "-s" in args, "prompt": prompt[:80]}) + "\n")
     ev("step_start")
     ev("tool_use", tool="bash", state={"status": "completed", "input": {"command": "pwd"}, "output": str(cwd)})
@@ -84,7 +89,8 @@ def make_root(tmp: Path) -> Path:
     return root
 
 
-def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra_env=None, extra_args=()):
+def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra_env=None, extra_args=(),
+             turn_timeout: str = "30"):
     bindir = tmp / "bin"
     bindir.mkdir(exist_ok=True)
     fake = bindir / "opencode"
@@ -95,7 +101,7 @@ def run_room(tmp: Path, root: Path, dispatch: str = "@Foreman JOB\ntoy\n", extra
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FP_SALT": "s", "WARDEN_KEY": "k",
            "PWD": str(tmp), **(extra_env or {})}
     p = subprocess.run([sys.executable, str(ROOM), "--root", str(root), "--dispatch", str(tmp / "dispatch.md"),
-                        "--out", str(out), "--turn-timeout", "30", "--retry-base", "0",
+                        "--out", str(out), "--turn-timeout", turn_timeout, "--retry-base", "0",
                         *(extra_args or ("--max-turns", "10"))],
                        capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
     return p, out
@@ -190,3 +196,14 @@ def test_resume_picks_up_a_stopped_room(tmp_path):
     events = json.loads(out.read_text())["events"]
     assert sum(e["sender"] == "Lino" for e in events) == 1  # the dispatch was not re-sent
     assert any("resumed" in e.get("text", "") for e in events)
+
+
+def test_a_timed_out_turn_continues_its_own_session(tmp_path):
+    root = make_root(tmp_path)
+    (root / "ws-builder" / ".fake-hang").write_text("1")
+    p, out = run_room(tmp_path, root, turn_timeout="3")
+    assert p.returncode == 0, p.stdout + p.stderr
+    prompts = [json.loads(l) for l in (root / "ws-builder" / ".fake-prompts").read_text().splitlines()]
+    assert prompts[0]["s"] is True and prompts[0]["prompt"].startswith("[router] Your last step failed")
+    texts = [e.get("text", "") for e in json.loads(out.read_text())["events"] if e["sender"] == "system"]
+    assert any("timed out" in t for t in texts) and not any("Builder gave no reply" in t for t in texts)

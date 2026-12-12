@@ -118,10 +118,13 @@ CONTINUE_NOTE = ("[router] Your last step failed with a provider error before yo
 
 
 def classify(error: str) -> str:
-    """quota: a rolling usage window (wait minutes); transient: retry soon; other: give up."""
+    """quota: a rolling usage window (wait minutes); timeout: a turn killed by --turn-timeout
+    (wait, then continue the session); transient: retry soon; other: give up."""
     low = error.lower()
     if "quota" in low or "429" in error or "rate limit" in low or "too many requests" in low:
         return "quota"
+    if low.startswith("timeout:"):
+        return "timeout"
     if '"isretryable": true' in low or "timeout" in low or "econnreset" in low or "503" in error or "502" in error:
         return "transient"
     return "other"
@@ -208,20 +211,28 @@ class Room:
             cmd.append(prompt)
             proc = subprocess.Popen(cmd, cwd=self.seats[seat], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, env=env, start_new_session=True)
+            timed_out = False
             try:
                 out, _ = proc.communicate(timeout=self.args.turn_timeout)
             except subprocess.TimeoutExpired:
+                timed_out = True
                 os.killpg(proc.pid, signal.SIGKILL)
                 out, _ = proc.communicate()
                 self.record({"kind": "message", "sender": "system",
                              "text": f"[router] {seat} turn timed out after {self.args.turn_timeout}s"})
             reply, error = self.parse(seat, out)
+            if timed_out and not reply and not error:
+                # killed by the timeout: OpenCode retries rate limits silently, so a hung turn is
+                # usually a quota wait. Its message is already in the session: continue it.
+                error = "timeout: turn produced no reply"
             if not error:
                 return reply
             attempt += 1
             kind = classify(error)
             if kind == "quota" and waited < self.args.quota_wait:
                 pause = min(600, self.args.retry_base * 2 ** min(attempt - 1, 4), self.args.quota_wait - waited)
+            elif kind == "timeout" and attempt < 3:
+                pause = self.args.retry_base * 2
             elif kind == "transient" and attempt < 3:
                 pause = self.args.retry_base // 3 * attempt
             else:
