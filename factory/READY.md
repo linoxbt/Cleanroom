@@ -17,7 +17,7 @@ Status values:
 | A4 | The Builder can't read ws-examiner and the Examiner can't read ws-builder: proven by a deliberate attempt that fails, logged | P0 | 5 | open | — |
 | A5 | The Examiner can't run container or image commands: deliberate attempt fails, logged | P0 | 5 | open | — |
 | A6 | The Examiner reaches a served product by base URL only | P0 | 5 | open | — |
-| A7 | warden.py: all unit tests green (leak, path, number, spec-language false positive, unstamped verify, pre-stamped draft, rule-5 output, reordered-key verify, id/milestone mismatch, level/example) | P0 | 1 | open | — |
+| A7 | warden.py: all unit tests green (leak, path, number, spec-language false positive, unstamped verify, pre-stamped draft, rule-5 output, reordered-key verify, id/milestone mismatch, level/example) | P0 | 1 | built | `pytest factory/tests/test_warden.py` (36 tests, every listed case named) |
 | A8 | envelope.py: tamper and double-open tests green; fixed hash vector; the hash posted in a rehearsal room verifies at open | P0 | 2 | open | — |
 | A9 | clean_check.sh passes a toy folder from a fresh clone with `--network none`, and fails a deliberately online-only folder | P0 | 3 | open | — |
 | A10 | barrier_audit.py parses a real exported transcript: leaks=0 on a clean rehearsal, leaks≥1 on a seeded leak, per-seat filesystem violations detected, legitimate fingerprint writes not flagged | P0 | 4 | open | — |
