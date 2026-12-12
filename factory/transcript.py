@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -42,6 +43,10 @@ TOOL_KEYS = ("tool", "tool_name", "toolName", "function", "command_name")
 INPUT_KEYS = ("input", "args", "arguments", "parameters", "params", "command")
 OUTPUT_KEYS = ("output", "result", "stdout", "response", "observation")
 MENTION_KEYS = ("mentions", "mentioned", "recipients", "to")
+USAGE_KEYS = ("usage", "token_usage", "tokens", "metrics")
+USAGE_IN = ("input_tokens", "prompt_tokens", "inputTokens", "promptTokens", "input")
+USAGE_OUT = ("output_tokens", "completion_tokens", "outputTokens", "completionTokens", "output")
+USAGE_COST = ("cost_usd", "cost", "total_cost", "costUsd", "price")
 TIME_KEYS = ("timestamp", "created_at", "createdAt", "ts", "time", "date")
 TYPE_KEYS = ("type", "kind", "event", "event_type")
 
@@ -56,6 +61,8 @@ class Event:
     input: str = ""
     output: str = ""
     mentions: list[str] = field(default_factory=list)
+    time: float | None = None          # epoch seconds, when the export carries a timestamp
+    usage: dict | None = None          # {"input_tokens", "output_tokens", "cost_usd"} when present
 
     @property
     def all_text(self) -> str:
@@ -109,6 +116,39 @@ def _first(d: dict, keys: Iterable[str]) -> tuple[str | None, Any]:
     return None, None
 
 
+def parse_time(v: Any) -> float | None:
+    """Epoch seconds from an epoch number (s or ms) or an ISO-8601 string; None if unknown."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) / 1000.0 if v > 1e11 else float(v)
+    if isinstance(v, str):
+        txt = v.strip()
+        try:
+            return parse_time(float(txt))
+        except ValueError:
+            pass
+        try:
+            dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    return None
+
+
+def parse_usage(v: Any) -> dict | None:
+    if not isinstance(v, dict):
+        return None
+    out = {}
+    for name, keys in (("input_tokens", USAGE_IN), ("output_tokens", USAGE_OUT), ("cost_usd", USAGE_COST)):
+        val = _first(v, keys)[1]
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            out[name] = val
+    return out or None
+
+
 def _mention_list(v: Any) -> list[str]:
     if isinstance(v, list):
         return [n for n in (_name_of(x) for x in v) if n]
@@ -136,7 +176,9 @@ def _from_normalised(data: dict) -> Transcript:
         events.append(Event(index=i, kind=kind, sender=str(raw.get("sender", "")),
                             text=_stringify(raw.get("text")), tool=str(raw.get("tool", "")),
                             input=_stringify(raw.get("input")), output=_stringify(raw.get("output")),
-                            mentions=[str(m) for m in raw.get("mentions", [])]))
+                            mentions=[str(m) for m in raw.get("mentions", [])],
+                            time=parse_time(_first(raw, TIME_KEYS)[1]),
+                            usage=parse_usage(_first(raw, USAGE_KEYS)[1])))
     return Transcript(events)
 
 
@@ -170,22 +212,22 @@ def _from_heuristic(data: Any) -> Transcript:
     found: list = []
     counters = {"unrecognised": 0}
     _walk(data, found, counters)
-    if found and all(ts is not None for _, _, ts in found):
-        try:
-            found.sort(key=lambda t: t[2])
-        except TypeError:
-            pass
+    times = [parse_time(ts) for _, _, ts in found]
+    if found and all(t is not None for t in times):
+        order = sorted(range(len(found)), key=lambda i: times[i])  # stable: ties keep walk order
+        found = [found[i] for i in order]
     events = []
-    for i, (kind, node, _) in enumerate(found):
+    for i, (kind, node, ts) in enumerate(found):
         sender = _name_of(_first(node, SENDER_KEYS)[1])
+        extra = {"time": parse_time(ts), "usage": parse_usage(_first(node, USAGE_KEYS)[1])}
         if kind == "tool":
             events.append(Event(index=i, kind="tool", sender=sender,
                                 tool=_name_of(_first(node, TOOL_KEYS)[1]) or _stringify(_first(node, TOOL_KEYS)[1]),
                                 input=_stringify(_first(node, INPUT_KEYS)[1]),
-                                output=_stringify(_first(node, OUTPUT_KEYS)[1])))
+                                output=_stringify(_first(node, OUTPUT_KEYS)[1]), **extra))
         else:
             events.append(Event(index=i, kind="message", sender=sender, text=_first(node, TEXT_KEYS)[1],
-                                mentions=_mention_list(_first(node, MENTION_KEYS)[1])))
+                                mentions=_mention_list(_first(node, MENTION_KEYS)[1]), **extra))
     return Transcript(events, counters["unrecognised"], "heuristic")
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import urllib.request
 
+import subprocess
 import pytest
 
 from conftest import git, make_repo, needs_docker
@@ -67,7 +68,7 @@ def served(run, repo, tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     lines = r.stdout.splitlines()
     yield {"lines": lines, "state": state, "sha": sha}
-    run("svc.py", "down", "--port", "18480", "--state-dir", str(state))
+    run("svc.py", "down", "--port", "18480", "--state-dir", str(state), "--rmi")
 
 
 def test_up_prints_two_addresses_and_no_commit(served):
@@ -116,8 +117,13 @@ def test_down_stops_everything(run, repo, tmp_path):
     sha = git(repo, "rev-parse", "HEAD")
     assert run("svc.py", "up", "--repo", str(repo), "--sha", sha, "--folder", "stage-1", "--port", "18490",
                "--state-dir", str(state), "--use-cache").returncode == 0
-    d = run("svc.py", "down", "--port", "18490", "--state-dir", str(state))
-    assert d.returncode == 0 and d.stdout.startswith("SVC DOWN serve=s001")
+    image = json.loads((state / "svc-18490.json").read_text())["image"]
+    d = run("svc.py", "down", "--port", "18490", "--state-dir", str(state), "--rmi")
+    assert d.returncode == 0 and d.stdout.startswith("SVC DOWN serve=s001") and "image=removed" in d.stdout
+    in_use = subprocess.run(["docker", "ps", "-aq", "--filter", f"ancestor={image}"],
+                            capture_output=True, text=True).stdout.strip()
+    if not in_use:  # another test's container may share this cached tag
+        assert subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0
     with pytest.raises(urllib.error.URLError):
         _get("http://127.0.0.1:18490/")
     with pytest.raises(urllib.error.URLError):
@@ -132,7 +138,7 @@ def test_up_fails_cleanly_when_product_never_answers(run, repo, tmp_path):
             "--state-dir", str(state), "--start-timeout", "20", "--use-cache")
     # stage-3 needs the network to start; with a default bridge it may or may not reach it here.
     if r.returncode == 0:
-        run("svc.py", "down", "--port", "18495", "--state-dir", str(state))
+        run("svc.py", "down", "--port", "18495", "--state-dir", str(state), "--rmi")
         pytest.skip("this host gives containers outbound network")
     assert r.returncode == 1 and r.stdout.startswith("SVC FAIL up")
     assert not (state / "svc-18495.json").exists()

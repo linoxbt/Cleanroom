@@ -9,7 +9,7 @@ Spec §7, §9, AM-10, AM-15. Runs in the Foreman's workspace, which has Docker.
                   [--cpus 2] [--memory 2g] [--use-cache] [--state-dir logs]
     svc.py up     --dir <folder> --port 18080 ...         (serve a directory as-is; mutate.py)
     svc.py reset  --port 18080 [--state-dir logs]
-    svc.py down   --port 18080 [--state-dir logs]
+    svc.py down   --port 18080 [--state-dir logs] [--rmi]
     svc.py status --port 18080 [--state-dir logs]
 
 `up` builds exactly the committed folder (git archive, never the working tree)
@@ -330,17 +330,19 @@ def _load_state(state_dir: Path, port: int) -> dict:
     return json.loads(sp.read_text())
 
 
-def _down(state_dir: Path, port: int) -> dict:
+def _down(state_dir: Path, port: int, remove_image: bool = False) -> dict:
     st = _load_state(state_dir, port)
     _kill_control(st.get("control_pid"))
     subprocess.run(["docker", "rm", "-f", st["container"]], capture_output=True)
+    if remove_image:  # only our own labelled image; a tag still used elsewhere is left alone
+        subprocess.run(["docker", "image", "rm", st["image"]], capture_output=True)
     state_path(state_dir, port).unlink(missing_ok=True)
     return st
 
 
 def cmd_down(args) -> int:
-    st = _down(Path(args.state_dir), args.port)
-    cc.summary(f"SVC DOWN serve={st['serve_id']} port={args.port}")
+    st = _down(Path(args.state_dir), args.port, getattr(args, "rmi", False))
+    cc.summary(f"SVC DOWN serve={st['serve_id']} port={args.port}{' image=removed' if args.rmi else ''}")
     return cc.EXIT_OK
 
 
@@ -381,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("reset", "down", "status"):
         sp = sub.add_parser(name)
         sp.add_argument("--port", required=True, type=int)
+    sub.choices["down"].add_argument("--rmi", action="store_true", help="also remove the served image")
     for sp in sub.choices.values():
         sp.add_argument("--state-dir", default="logs")
     ctl = sub.add_parser("_control")  # internal: the detached control listener
