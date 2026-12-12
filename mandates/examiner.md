@@ -11,6 +11,7 @@ The command card in your workspace gives the exact command for every factory too
 
 ## You never
 - Read, request or accept source code, build files, images, archives, commit ids or file paths of the product.
+- Look at, list or search anything outside your own workspace. You know the product only through its addresses.
 - Run container or image commands. You reach the product only through the addresses you are given.
 - Mention any seat other than the Foreman. Never paste probe bodies, inputs or expected values
   into the room.

@@ -59,6 +59,7 @@ WEB_TOOLS = re.compile(r"web_?fetch|browser|http_request", re.I)
 # without naming it (the rehearsal's Foreman ran `find / -name ...`; path rules did not stop it).
 _RECURSIVE = re.compile(r"^\s*(?:sudo\s+)?(?:find|tree|du|rsync|locate|rg|ag)\b|\bgrep\s+(?:-\w+\s+)*-\w*[rR]"
                         r"|\bls\s+(?:-\w+\s+)*-\w*R|\bcp\s+(?:-\w+\s+)*-\w*[rRa]|\btar\b")
+_LEADING_CD = re.compile(r"^\s*cd\s+([^\s;&|]+)\s*(?:&&|;)")
 _BARE_ROOT = re.compile(r"(?<!\S)/(?!\S)")
 FORBIDDEN = {"foreman": ("examiner",), "builder": ("examiner", "foreman"), "examiner": ("builder", "foreman")}
 
@@ -145,9 +146,13 @@ def fs_violations(e: tx.Event, role: str, seats: Seats, root: str) -> list[str]:
     ws = {r: seats.workdir[r] for r in ("foreman", "builder", "examiner")}
     fp_dir = f"{root}/artifacts/fp"
     words = set(command_words(text))
-    for p in extract_paths(text, ws.get(role, "")):
-        if not under(p, root):
-            continue
+    base = ws.get(role, "")
+    m = _LEADING_CD.match(text)
+    if m:  # `cd <dir> && ...`: relative paths in the rest are relative to <dir>
+        base = posixpath.normpath(posixpath.join(base or "/", m.group(1)))
+    for p in extract_paths(text, base):
+        if not under(p, root) or p == root.rstrip("/"):
+            continue  # outside the factory, or the root itself (names only; walks are rule 2b)
         if role == "examiner":
             if under(p, ws["examiner"]):
                 continue

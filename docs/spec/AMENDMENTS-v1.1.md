@@ -474,6 +474,7 @@ words, endpoints, fields, codes, languages or framework names.
 | examiner.md | Sealed ratio comes from the operating parameters; seed = milestone number | AM-11 |
 | examiner.md | Reset through the reset address; counts per milestone first; new re-check duty | AM-10, AM-13 |
 | all three | New line under the heading: "The command card in your workspace gives the exact command for every factory tool you use." (the cards are written by `setup_workspaces.py`; mandates stay free of script names and paths) | Phase 5 |
+| all three | New "never": look at, list or search anything outside the seat's own workspace (the Foreman: also the Builder's repository; other paths only through the factory scripts). The rehearsal Foreman ran `find /` and the Examiner searched for the product's folders | Rehearsal |
 
 
 ## Rehearsal findings (BAND-less run, Dec 12)

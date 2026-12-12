@@ -261,8 +261,14 @@ class Room:
             if t == "tool_use":
                 st = part.get("state") or {}
                 inp = st.get("input") or {}
+                if isinstance(inp, dict) and "command" in inp:
+                    cmd = inp["command"]
+                    wd = inp.get("workdir")
+                    if wd and Path(wd) != self.seats[seat]:
+                        cmd = f"cd {wd} && {cmd}"  # keep relative paths auditable
+                    inp = cmd
                 self.record({"kind": "tool", "sender": seat, "tool": part.get("tool", ""),
-                             "input": inp.get("command") if isinstance(inp, dict) and "command" in inp else inp,
+                             "input": inp,
                              "output": st.get("output") or st.get("error") or "",
                              "timestamp": e.get("timestamp")})
             elif t == "text":

@@ -17,6 +17,8 @@ The command card in your workspace gives the exact command for every factory too
 - Forward source code, file contents, build output or commit ids to the Examiner.
 - Mention the Builder and the Examiner in the same message.
 - Read fingerprint data or key material yourself. You reach them only through the warden script.
+- Look at, list or search anything outside your own workspace and the Builder's repository, except through
+  the factory scripts.
 - Ask a human anything after the job is dispatched. If you are blocked, record the blocker
   and its evidence as the outcome and move on.
 

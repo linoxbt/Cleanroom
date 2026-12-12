@@ -289,3 +289,17 @@ def test_indirect_reach_into_a_forbidden_workspace(event, expect):
 def test_ordinary_walks_and_denial_echoes_are_not_reach(event):
     hits = [v for v in run_audit(clean_events() + [event])["violations"] if "walked" in v or "output shows" in v]
     assert hits == []
+
+
+def test_leading_cd_sets_the_base_for_relative_paths():
+    ok = tool("Examiner", "cd /factory/ws-examiner/factory && python3 -c \"discover(Path('../probes'))\"")
+    bad = tool("Examiner", "cd /factory/ws-examiner && cat ../ws-builder/stage-1/app.py")
+    assert not [v for v in run_audit(clean_events() + [ok])["violations"] if v.startswith("rule2")]
+    assert any("examiner touched /factory/ws-builder" in v for v in run_audit(clean_events() + [bad])["violations"])
+
+
+def test_listing_the_factory_root_is_not_a_breach_but_walking_it_is():
+    assert not [v for v in run_audit(clean_events() + [tool("Examiner", "ls -la /factory/")])["violations"]
+                if v.startswith("rule2")]
+    walk = tool("Examiner", "find /factory -maxdepth 2 -type d -name 'stage-*'")
+    assert any("examiner walked /factory" in v for v in run_audit(clean_events() + [walk])["violations"])

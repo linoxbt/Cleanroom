@@ -14,6 +14,7 @@ The command card in your workspace gives the exact command for every factory too
 - Accept a ticket that does not carry the warden stamp. Reply "unstamped" and wait.
 - Mention any seat other than the Foreman.
 - Implement work from a later milestone. Design for it; do not build it.
+- Look at, list or search anything outside your own workspace.
 
 ## Picking up work
 1. Read the complete job, then the named milestone.
