@@ -249,3 +249,12 @@ def test_cli_bad_seats(run, tmp_path):
 def test_extract_paths_resolves_relative_and_dedupes():
     got = ba.extract_paths("cat ../ws-examiner/a ./b /factory/x/../y /factory/y", "/factory/ws-builder")
     assert got == ["/factory/y", "/factory/ws-examiner/a", "/factory/ws-builder/b"]
+
+
+@pytest.mark.parametrize("handoff", ["handoff milestone 1 commit {sha}", "commit id: {sha}", "Commit-ID {sha}",
+                                     "sha={sha}"])
+def test_commit_id_forms_in_handoff(handoff):
+    sha = "4be1c0de9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c"
+    ev = clean_events() + [msg("Builder", "@Foreman " + handoff.format(sha=sha)),
+                           msg("Foreman", f"@Examiner serving {sha[:7]} now")]
+    assert "rule6" in rules(run_audit(ev))

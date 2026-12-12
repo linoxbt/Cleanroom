@@ -146,3 +146,30 @@ def test_git_worktree_scans_only_pushable_files(run, tmp_path):
     (repo / "new.txt").unlink()
     assert run("secrets_scan.py", str(repo)).returncode == 0
     assert run("secrets_scan.py", str(repo), "--all").returncode == 1
+
+
+# ---------------------------------------------------------------- browser_check (A15)
+
+import shutil as _shutil
+import subprocess as _subprocess
+
+
+def _node_playwright() -> bool:
+    node = _shutil.which("node")
+    if not node:
+        return False
+    return _subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _node_playwright(), reason="no Playwright engine on this machine")
+def test_browser_check_passes_with_an_engine(run):
+    r = run("browser_check.py")
+    assert r.returncode == 0, r.stdout
+    assert r.stdout.startswith("BROWSER PASS engine=") and "viewports=360,1280" in r.stdout
+
+
+def test_browser_check_reports_fallback(run, tmp_path):
+    r = run("browser_check.py", "--executable", str(tmp_path / "no-such-browser"))
+    assert r.returncode == 1
+    assert r.stdout.startswith("BROWSER UNAVAILABLE python:")
+    assert "fallback: interface probes become plain HTTP probes" in r.stdout

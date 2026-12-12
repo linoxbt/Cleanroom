@@ -232,3 +232,12 @@ def test_runner_never_quotes_tracebacks(run, tmp_path, toy_server):
     assert "secret-value-42" not in r.stdout
     assert "P-1-1 | R-1 | validation | probe raised AssertionError" in r.stdout
     assert "P-1-2 | R-1 | validation | probe failed with exit code 3" in r.stdout
+
+
+def test_runner_accepts_a_relative_probe_dir(run, tmp_path, toy_server, monkeypatch):
+    """The command card calls the runner with `--probes probes` from the workspace."""
+    from conftest import PASSING, write_probe
+    write_probe(tmp_path / "probes", "P-1-1", PASSING)
+    r = run("probe_runner.py", "run", "--probes", "probes", "--url", toy_server["url"], cwd=tmp_path)
+    assert r.returncode == 0, r.stdout
+    assert r.stdout.startswith("PROBES pass=1/1")

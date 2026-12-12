@@ -1,0 +1,56 @@
+# Day 0 checklist (Sun Dec 13)
+
+Exit criterion (spec §14): **the R0 loop runs end to end, the audit prints leaks=0, and there are
+zero approval prompts.** Tick each line in `factory/READY.md` with its evidence as you go.
+
+Everything below runs on the build machine. Commands assume this factory repo is cloned at `~/cleanroom-factory`.
+
+## 1. Machine (A1)
+
+- [ ] BAND Desktop installed (spec §11 steps 1–3). `band daemon status` prints `daemon running`, and every line of `band doctor` starts with `[ok]`.
+- [ ] Settings > Integrations: OpenCode is ready (no "Not working" or "Out of date"). Turn on Claude Code too, if the fallback might be needed.
+- [ ] Settings > Runtime: idle timeout raised above the longest build or probe run. Owned OpenCode runtimes stop after 600 s idle [V]. Room activity feed includes tool calls.
+- [ ] Docker Sandboxes v0.47.0 or newer [V].
+- [ ] Factory checks green on this machine:
+  ```bash
+  cd ~/cleanroom-factory && python3 -m pip install pytest jsonschema && python3 -m pytest
+  python3 -m pytest factory/tests/test_dryrun.py -s     # scripted full loop through Docker
+  ```
+
+## 2. Models (A2)
+
+- [ ] Pick a model for each seat from the live catalog (spec §10). Use different model families for Builder and Examiner, to avoid shared misreadings.
+- [ ] Write the exact id in three places: the BAND agent field, `factory/config/opencode.<role>.jsonc` `"model"`, and line 2 of `mandates/<role>.md`.
+- [ ] `python3 factory/lint_mandates.py mandates/*.md --banned factory/banned_words.txt` → `LINT PASS` (no `--allow-placeholder` now).
+- [ ] Commit the model choice to the factory repo.
+
+## 3. Workspaces and seats (A2, A4, A5, A6, A14, A15)
+
+- [ ] Throwaway submission repo for R0 (any empty repo; `seed_export.py` from `HEAD` is fine for a rehearsal).
+- [ ] `python3 factory/setup_workspaces.py --root /factory --repo <r0 repo> --human "<your BAND name>" --fresh`
+- [ ] Three owned agents created in BAND (`docs/SEATS.md` §2), each with its mandate attached and "Runtime check passed".
+- [ ] Sandboxes: the Builder mounts only `ws-builder`; the Examiner mounts only `ws-examiner` and `artifacts/fp`, with no container socket; the Foreman runs on the host.
+- [ ] New room with all three agents. Run the wall proofs in `docs/SEATS.md` §4 as tool calls from each seat (A4, A5, A6, A14).
+- [ ] Examiner: `bin/fx browser_check.py --expect-offline` → `BROWSER PASS ... offline=yes` (A15). If it reports UNAVAILABLE, record the fallback line in `factory/READY.md`.
+
+## 4. Transcript format (A10)
+
+- [ ] Room actions > Download > Full transcript [V]. Never "Download filtered" [P]. Save it as `room-day0.json`.
+- [ ] `python3 factory/barrier_audit.py --transcript room-day0.json --seats /factory/ws-foreman/seats.json --fingerprints-dir /factory/artifacts/fp --root /factory`
+  - check `format=` and `unrecognised=` in the summary. If tool events are missing or `unrecognised` is high, adjust the key lists at the top of `factory/transcript.py` (the only file that knows the export format) and add a fixture test.
+- [ ] `python3 factory/metrics.py --transcript room-day0.json --seats /factory/ws-foreman/seats.json`: check that timestamps were read (`time=` is not `unknown`).
+
+## 5. R0 rehearsal (A11)
+
+Follow `docs/RUNBOOK.md` R0 with `rehearsal/dispatch.md`.
+
+- [ ] Every approval prompt seen gets a standing Allow always / Deny always answer (Runtime > Tool approvals) [V].
+- [ ] Repeat until a full rehearsal has **zero human messages after the dispatch and zero prompts**.
+- [ ] Audit: `AUDIT PASS ... leaks=0 ... violations=0`.
+- [ ] Record time and cost per milestone from `metrics.py`. Set the wall-clock targets in the budgets table (spec §6).
+
+## 6. Before kick-off (Mon Dec 14, 18:00 Lagos)
+
+- [ ] Open questions ready to ask publicly (spec §15, seven items).
+- [ ] At kick-off: write task nouns into `factory/banned_words.task.txt` (gitignored). Then run
+  `python3 factory/lint_mandates.py mandates/*.md --banned factory/banned_words.txt --banned factory/banned_words.task.txt`.

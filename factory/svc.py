@@ -219,7 +219,10 @@ def _start_control(state_file: Path, st: dict) -> int:
     while time.monotonic() < deadline:
         try:
             with socket.create_connection((_probe_host(st["bind"]), st["control_port"]), timeout=0.5):
-                return proc.pid
+                time.sleep(0.2)
+                if proc.poll() is None:  # still alive, so the listener we reached is ours
+                    return proc.pid
+                break
         except OSError:
             if proc.poll() is not None:
                 break
@@ -257,6 +260,31 @@ def _next_serve_id(state_dir: Path) -> tuple[str, Path, list]:
     return f"s{len(serves) + 1:03d}", path, serves
 
 
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # ignore TIME_WAIT, catch listeners
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _preflight(args) -> None:
+    """Refuse busy ports instead of printing an address that someone else answers."""
+    control = args.control_port or args.port + 1
+    name = f"{CONTAINER_PREFIX}{args.port}"
+    existing = subprocess.run(["docker", "ps", "-aq", "--filter", f"name=^{name}$"],
+                              capture_output=True, text=True).stdout.strip()
+    if existing:
+        raise cc.CliError(f"container {name} already exists (a serve from another state dir?); "
+                          f"stop it or pick another --port")
+    for port in (args.port, control):
+        if not _port_free(args.bind, port):
+            raise cc.CliError(f"port {port} on {args.bind} is in use; run `svc.py down --port {args.port}` "
+                              f"with the right --state-dir, or pick another --port")
+
+
 def cmd_up(args) -> int:
     state_dir = Path(args.state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -264,6 +292,7 @@ def cmd_up(args) -> int:
         print("WARNING binding 0.0.0.0 exposes the product on every interface (AM-15)", file=sys.stderr)
     if state_path(state_dir, args.port).exists():
         _down(state_dir, args.port)
+    _preflight(args)
 
     serve_id, serves_path, serves = _next_serve_id(state_dir)
     log = state_dir / f"serve-{serve_id}.log"

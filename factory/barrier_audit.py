@@ -50,7 +50,7 @@ _REL_PATH = re.compile(r"(?<![\w/.])((?:\.\./|\./)[^\s'\"`;|&<>(){}\[\],]*)")
 _CMD_SPLIT = re.compile(r"\|\||&&|[;|\n]")
 _TICKET_TAG = re.compile(r"\[TICKET\]")
 _FP_BLOCK = re.compile(r"WARDEN BLOCK rule=5 ticket=(T-\d+-\d+)")
-_HANDOFF_SHA = re.compile(r"\bsha=([0-9a-f]{7,40})\b")
+_HANDOFF_SHA = re.compile(r"\b(?:sha|commit(?:[ _-]?id)?)\s*[=:]?\s*([0-9a-f]{7,40})\b", re.I)
 _SECRET_READ = re.compile(r"\$\{?(FP_SALT|WARDEN_KEY)\b|\bprintenv\b|(?:^|\s)env\s*$|(?:^|\s)set\s*$")
 CONTAINER_TOOLS = {"docker", "podman", "skopeo", "tar", "buildah", "nerdctl", "ctr", "crictl"}
 WEB_TOOLS = re.compile(r"web_?fetch|browser|http_request", re.I)

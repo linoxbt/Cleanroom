@@ -69,7 +69,7 @@ def discover(probes_dir: Path) -> dict[str, Probe]:
             continue  # helper modules, fixtures and data files carry no header
         if h["id"] in out:
             raise cc.CliError(f"duplicate probe id {h['id']} in {f} and {out[h['id']].path}")
-        out[h["id"]] = Probe(h["id"], f, h.get("requirement", "?"), h.get("class", "?"),
+        out[h["id"]] = Probe(h["id"], f.resolve(), h.get("requirement", "?"), h.get("class", "?"),
                              h.get("interpretation", "none") or "none")
     return out
 

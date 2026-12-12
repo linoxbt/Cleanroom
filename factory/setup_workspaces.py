@@ -42,7 +42,7 @@ import cleanroom_common as cc
 
 HERE = Path(__file__).resolve().parent
 EXAMINER_TOOLS = ["cleanroom_common.py", "fingerprint.py", "envelope.py", "probe_runner.py",
-                  "probe-guide.md", "selftest.py"]
+                  "probe-guide.md", "selftest.py", "browser_check.py"]
 BUILDER_TOOLS = ["selftest.py", "cleanroom_common.py"]
 
 FX = """#!/usr/bin/env bash
@@ -98,6 +98,7 @@ Never print, cat or echo anything under .keys.
 | Re-check milestone N | the same command with `--milestone N`; report pass counts only |
 | Open the sealed set (once) | `bin/fx envelope.py open --probes probes --milestone N --expect <posted sha256> --url <url> --reset <reset>` |
 | Wall self-test | `bin/fx selftest.py --role examiner --root {root} --url <url>` |
+| Browser check (interface probes) | `bin/fx browser_check.py --expect-offline` |
 
 Post only the `[SEALED-HASH]` and `[SEALED-OPEN]` lines and runner summaries. Never probe bodies.
 """,

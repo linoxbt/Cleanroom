@@ -148,3 +148,22 @@ def test_up_rejects_unknown_commit(run, repo, tmp_path):
     r = run("svc.py", "up", "--repo", str(repo), "--sha", "deadbeef", "--folder", "stage-1", "--port", "18496",
             "--state-dir", str(tmp_path / "s4"))
     assert r.returncode == 3
+
+
+@needs_docker
+def test_up_refuses_busy_ports(run, repo, served, tmp_path):
+    """A stale listener must never answer for a new serve: refuse instead of printing its address."""
+    sha = git(repo, "rev-parse", "HEAD")
+    other = tmp_path / "other-state"
+    r = run("svc.py", "up", "--repo", str(repo), "--sha", sha, "--folder", "stage-1", "--port", "18480",
+            "--state-dir", str(other), "--use-cache")
+    assert r.returncode == 3 and "already exists" in r.stdout
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 18501))
+        s.listen()
+        r = run("svc.py", "up", "--repo", str(repo), "--sha", sha, "--folder", "stage-1", "--port", "18500",
+                "--state-dir", str(other), "--use-cache")
+    assert r.returncode == 3 and "port 18501" in r.stdout and "in use" in r.stdout
+    assert subprocess.run(["docker", "ps", "-aq", "--filter", "name=^cr-svc-18500$"],
+                          capture_output=True, text=True).stdout.strip() == ""
