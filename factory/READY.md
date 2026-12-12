@@ -19,11 +19,11 @@ Status values:
 | A6 | The Examiner reaches a served product by base URL only | P0 | 5 | open | — |
 | A7 | warden.py: all unit tests green (leak, path, number, spec-language false positive, unstamped verify, pre-stamped draft, rule-5 output, reordered-key verify, id/milestone mismatch, level/example) | P0 | 1 | built | `pytest factory/tests/test_warden.py` (36 tests, every listed case named) |
 | A8 | envelope.py: tamper and double-open tests green; fixed hash vector; the hash posted in a rehearsal room verifies at open | P0 | 2 | built | `pytest factory/tests/test_envelope.py` (tamper ×3, double open, fixed vector in test_common); rehearsal-room check pending |
-| A9 | clean_check.sh passes a toy folder from a fresh clone with `--network none`, and fails a deliberately online-only folder | P0 | 3 | open | — |
+| A9 | clean_check.sh passes a toy folder from a fresh clone with `--network none`, and fails a deliberately online-only folder | P0 | 3 | built | `pytest factory/tests/test_svc_clean.py`: toy passes offline from a fresh clone; online-only build and online-only start both fail. Re-run on the build machine |
 | A10 | barrier_audit.py parses a real exported transcript: leaks=0 on a clean rehearsal, leaks≥1 on a seeded leak, per-seat filesystem violations detected, legitimate fingerprint writes not flagged | P0 | 4 | open | — |
 | A11 | One full rehearsal with zero human messages after dispatch and zero approval prompts | P0 | 7 | open | — |
 | A12 | Secrets: no keys in the repo or exported transcripts (`secrets_scan.py` clean) | P0 | 4 | open | — |
 | A13 | metrics.py and mutate.py produce reports on the rehearsal output | P1 | 6 | open | — |
-| A14 | The Examiner sandbox resets the product through the control address, and still can't run container commands | P0 | 3, 5 | open | — |
+| A14 | The Examiner sandbox resets the product through the control address, and still can't run container commands | P0 | 3, 5 | open | Phase 3 part built: control reset tested (`test_control_reset_restarts_from_clean_state`); sandbox part is phase 5 |
 | A15 | Playwright and Chromium run with no network inside the Examiner sandbox, or the fallback is documented | P0 | 5, 7 | open | — |
 | A16 | Exporting the seed manifest gives a tree with no `stage-N/`, no keys, and zero banned-word hits | P0 | 5 | open | — |

@@ -116,3 +116,40 @@ FAILING = "print('the product did not answer as the requirement says'); sys.exit
 STATEFUL = ("urllib.request.urlopen(urllib.request.Request(base + '/bump', data=b'', method='POST'))\n"
             "n = int(urllib.request.urlopen(base + '/count').read())\n"
             "sys.exit(0 if n == 1 else 1)")
+
+
+# ---------------------------------------------------------------- git + docker
+
+import shutil
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+GIT_ID = ["-c", "user.email=test@example.invalid", "-c", "user.name=test"]
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *GIT_ID, *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def make_repo(root: Path, stages: dict[str, str]) -> Path:
+    """Create a git repo whose stage folders are copies of fixtures/<name>; commit it."""
+    repo = root / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    for folder, fixture in stages.items():
+        shutil.copytree(FIXTURES / fixture, repo / folder)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+    return repo
+
+
+def _docker_ok() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
+        return False
+    return subprocess.run(["docker", "image", "inspect", "python:3.12-slim"], capture_output=True).returncode == 0
+
+
+DOCKER = _docker_ok()
+needs_docker = pytest.mark.skipif(not DOCKER, reason="docker daemon or python:3.12-slim image not available")
