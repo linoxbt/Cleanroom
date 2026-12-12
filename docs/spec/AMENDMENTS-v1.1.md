@@ -321,8 +321,8 @@ misses leaks.
 | `fp(gram)` | `HMAC-SHA256(key=FP_SALT.encode(), msg=gram.encode()).digest()`, 32 bytes |
 | Fingerprint file | The sorted, de-duplicated 32-byte digests concatenated, with no header; file length is a multiple of 32 |
 | Requirements exclusion | `fingerprint.py` drops every gram in `grams(requirements)` before hashing; warden excludes the same set |
-| Probe id | The `id:` value in the probe file's header, ASCII, sorted by byte value |
-| Sealed commit hash | SHA-256 of the UTF-8 text: `"cleanroom-envelope v1\n"` + `"milestone=<N>\nratio=<r>\nseed=<s>\n"` + one line per sealed probe in id order, `"<id> <sha256-hex of file bytes>\n"` |
+| Probe id | The `id:` value in the probe file's header (header lines may start with `#`, `//`, `--` or `;`), ASCII `[A-Za-z0-9._-]`, sorted by byte value |
+| Sealed commit hash | SHA-256 of the UTF-8 text: `"cleanroom-envelope v1\n"` + `"milestone=<N>\nratio=<r, two decimals>\nseed=<s>\n"` + one line per sealed probe in id order, `"<id> <sha256-hex of file bytes>\n"` |
 
 The `[SEALED-HASH]` envelope adds `ratio=<r> seed=<s>`, so anyone can recompute
 the hash later from `examiner-evidence/`.

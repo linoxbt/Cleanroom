@@ -1,0 +1,11 @@
+# Files copied from tag factory-v1.0 into the fresh submission repo (spec v1.1, AM-05).
+# One entry per line: a path (file or directory) relative to the factory repo root,
+# optionally "<source> -> <destination>". Directories are copied recursively.
+# factory/seed_export.py (phase 5) reads this file; it never copies gitignored files.
+LICENSE
+.gitignore
+pytest.ini
+mandates/
+factory/
+design/
+docs/templates/README.stub.md -> README.md

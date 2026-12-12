@@ -1,0 +1,89 @@
+# Generic banned vocabulary for mandates (spec §5, AM-09). Committed; contains no task words.
+# Task nouns go in factory/banned_words.task.txt, which is gitignored and created at kick-off.
+#
+# Format, one entry per line:
+#   word          whole-word, case-insensitive
+#   =WORD         whole-word, case-sensitive (used for HTTP method names, AM-09)
+#   re:<regex>    Python regular expression, case-insensitive
+# Lines starting with # are comments.
+
+# --- languages and runtimes
+python
+javascript
+typescript
+java
+golang
+rust
+ruby
+php
+kotlin
+swift
+csharp
+c#
+c++
+node
+nodejs
+deno
+# --- frameworks and libraries
+flask
+django
+fastapi
+starlette
+express
+react
+vue
+svelte
+angular
+nextjs
+spring
+rails
+laravel
+htmx
+tailwind
+bootstrap
+jquery
+pydantic
+sqlalchemy
+# --- data formats and storage
+json
+yaml
+xml
+csv
+protobuf
+graphql
+sql
+sqlite
+postgres
+postgresql
+mysql
+redis
+mongodb
+# --- protocols and interface shapes
+http
+https
+rest
+restful
+grpc
+websocket
+api
+endpoint
+endpoints
+url
+urls
+=GET
+=POST
+=PUT
+=PATCH
+=DELETE
+=HEAD
+=OPTIONS
+# --- tooling names (keep mandates harness-agnostic)
+docker
+podman
+kubernetes
+npm
+pip
+# --- shapes that betray task detail
+re:\b[1-5][0-9]{2}\b
+re:(?<![\w.<])/[a-z_{:]
+re:\b[a-z]+_[a-z_]+\b

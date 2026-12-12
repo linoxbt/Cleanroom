@@ -1,0 +1,267 @@
+"""Shared definitions for every Cleanroom factory script.
+
+Spec v1.1, AM-12. These functions are the single source of truth for:
+
+- canonical JSON (what the warden stamp is computed over),
+- whitespace normalisation (warden rule 2),
+- tokenisation and 4-grams (fingerprints, warden rule 5, barrier_audit),
+- fingerprint digests and the fingerprint file format,
+- the sealed-set commit hash (envelope.py),
+- probe header parsing,
+- CLI conventions (exit codes, one-line summary first, argparse exiting 3).
+
+No other script may re-implement any of these. If one of them changes, every
+fingerprint file and sealed hash made before the change is invalid, so the
+module carries a FORMAT_VERSION that is written into every artefact.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Iterable, NoReturn
+
+FORMAT_VERSION = "v1"
+
+# Exit codes (docs/PHASES.md). argparse is overridden so usage errors are 3.
+EXIT_OK = 0
+EXIT_FAIL = 1
+EXIT_BLOCK = 2
+EXIT_USAGE = 3
+
+MIN_SECRET_CHARS = 32
+GRAM_SIZE = 4
+DIGEST_SIZE = 32  # HMAC-SHA256
+
+_TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
+_WS = re.compile(r"\s+")
+
+
+class CliError(Exception):
+    """A usage or I/O problem. Scripts turn this into exit code 3."""
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+class Parser(argparse.ArgumentParser):
+    """ArgumentParser that exits with EXIT_USAGE (3) instead of argparse's 2.
+
+    Exit 2 means BLOCK for the warden. A mistyped flag must never look like one.
+    """
+
+    def error(self, message: str) -> NoReturn:  # pragma: no cover - exercised via CLI tests
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: USAGE {message}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+
+
+def summary(line: str) -> None:
+    """Print the one-line summary that must come first in every script's output."""
+    if "\n" in line:
+        raise ValueError("summary must be a single line")
+    print(line, flush=True)
+
+
+def run_main(main, argv: list[str] | None = None) -> int:
+    """Run a script's main(argv) and map CliError / OSError to exit 3."""
+    try:
+        return int(main(argv))
+    except CliError as exc:
+        print(f"USAGE {exc}", file=sys.stdout)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"IO_ERROR {exc}", file=sys.stdout)
+        return EXIT_USAGE
+
+
+# ---------------------------------------------------------------------- secrets
+
+
+def read_secret_env(name: str) -> bytes:
+    """Return the secret held in environment variable `name`, as UTF-8 bytes.
+
+    The value is never printed. Missing or short secrets are usage errors.
+    """
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name or ""):
+        raise CliError(f"invalid environment variable name: {name!r}")
+    value = os.environ.get(name)
+    if value is None or value == "":
+        raise CliError(f"environment variable {name} is not set")
+    value = value.strip()
+    if len(value) < MIN_SECRET_CHARS:
+        raise CliError(f"environment variable {name} is shorter than {MIN_SECRET_CHARS} characters")
+    return value.encode("utf-8")
+
+
+def hmac_hex(key: bytes, data: bytes) -> str:
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
+
+
+# ------------------------------------------------------------------------- text
+
+
+def canonical_json(obj) -> bytes:
+    """AM-12: the only serialisation that is ever hashed or stamped."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def normalize_ws(text: str) -> str:
+    """AM-12: collapse every whitespace run to one space and strip the ends."""
+    return _WS.sub(" ", text).strip()
+
+
+def tokens(text: str) -> list[str]:
+    """AM-12: lower-case, split on anything that is not [0-9a-z]."""
+    return [t for t in _TOKEN_SPLIT.split(text.lower()) if t]
+
+
+def grams(text: str, n: int = GRAM_SIZE) -> list[str]:
+    """AM-12: consecutive n-token windows joined by one space (in order, with repeats)."""
+    toks = tokens(text)
+    return [" ".join(toks[i : i + n]) for i in range(len(toks) - n + 1)]
+
+
+def gram_set(text: str, n: int = GRAM_SIZE) -> set[str]:
+    return set(grams(text, n))
+
+
+# ------------------------------------------------------------------ fingerprints
+
+
+def fp_digest(salt: bytes, gram: str) -> bytes:
+    """AM-12: HMAC-SHA256(key=FP_SALT, msg=gram), 32 bytes."""
+    return hmac.new(salt, gram.encode("utf-8"), hashlib.sha256).digest()
+
+
+def fingerprint_digests(salt: bytes, text: str, exclude: set[str]) -> set[bytes]:
+    """Digests of every 4-gram of `text` that is not in `exclude`."""
+    return {fp_digest(salt, g) for g in gram_set(text) if g not in exclude}
+
+
+def write_fp_file(path: Path, digests: Iterable[bytes]) -> int:
+    """Write sorted, de-duplicated 32-byte digests, no header. Returns the count.
+
+    The write is atomic (temp file + rename) so a reader never sees half a file.
+    """
+    unique = sorted(set(digests))
+    for d in unique:
+        if len(d) != DIGEST_SIZE:
+            raise ValueError("fingerprint digests must be 32 bytes")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(b"".join(unique))
+    os.replace(tmp, path)
+    return len(unique)
+
+
+def read_fp_file(path: Path) -> set[bytes]:
+    data = Path(path).read_bytes()
+    if len(data) % DIGEST_SIZE:
+        raise CliError(f"fingerprint file {path} is not a multiple of {DIGEST_SIZE} bytes")
+    return {data[i : i + DIGEST_SIZE] for i in range(0, len(data), DIGEST_SIZE)}
+
+
+def read_fp_dir(directory: Path) -> set[bytes]:
+    """Union of every *.bin fingerprint file in a directory (not recursive)."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        raise CliError(f"fingerprint directory not found: {directory}")
+    out: set[bytes] = set()
+    for f in sorted(directory.glob("*.bin")):
+        out |= read_fp_file(f)
+    return out
+
+
+# ----------------------------------------------------------------------- probes
+
+_HEADER_LINE = re.compile(
+    r"^\s*(?:#|//|--|;)?\s*(id|requirement|class|interpretation)\s*:\s*(.*?)\s*$"
+)
+PROBE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+HEADER_SCAN_LINES = 20
+
+
+def parse_probe_header(text: str) -> dict[str, str]:
+    """Parse the probe header (factory/probe-guide.md).
+
+    Header lines may carry a comment marker (#, //, --, ;) so probe files stay
+    valid source code. Only the first HEADER_SCAN_LINES lines are scanned.
+    Raises CliError when `id` is missing or malformed.
+    """
+    header: dict[str, str] = {}
+    for line in text.splitlines()[:HEADER_SCAN_LINES]:
+        m = _HEADER_LINE.match(line)
+        if m and m.group(1) not in header:
+            header[m.group(1)] = m.group(2)
+    pid = header.get("id", "")
+    if not PROBE_ID.match(pid):
+        raise CliError(f"probe header has no valid id (got {pid!r})")
+    return header
+
+
+def iter_probe_files(probes_dir: Path) -> list[Path]:
+    """Regular files under probes_dir, sorted, skipping hidden files and directories."""
+    probes_dir = Path(probes_dir)
+    if not probes_dir.is_dir():
+        raise CliError(f"probe directory not found: {probes_dir}")
+    out = []
+    for p in sorted(probes_dir.rglob("*")):
+        rel = p.relative_to(probes_dir)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if p.is_symlink():
+            raise CliError(f"symlink in probe directory: {rel}")
+        if p.is_file():
+            out.append(p)
+    return out
+
+
+# --------------------------------------------------------------- sealed commit
+
+
+def format_ratio(ratio: float) -> str:
+    if not 0.0 < ratio < 1.0:
+        raise CliError(f"ratio must be between 0 and 1 (got {ratio})")
+    return f"{ratio:.2f}"
+
+
+def sealed_commit_hash(milestone: int, ratio: float, seed: int, entries: Iterable[tuple[str, bytes]]) -> str:
+    """AM-12: SHA-256 over the envelope text, sealed probes in byte-order of id.
+
+    entries: (probe_id, file_bytes) for every sealed probe.
+    """
+    items = sorted(entries, key=lambda e: e[0].encode("ascii"))
+    ids = [i for i, _ in items]
+    if len(ids) != len(set(ids)):
+        raise CliError("duplicate probe id in sealed set")
+    lines = [f"cleanroom-envelope {FORMAT_VERSION}", f"milestone={int(milestone)}",
+             f"ratio={format_ratio(ratio)}", f"seed={int(seed)}"]
+    lines += [f"{pid} {hashlib.sha256(data).hexdigest()}" for pid, data in items]
+    return hashlib.sha256(("\n".join(lines) + "\n").encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------- json io
+
+
+def load_json_file(path: Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise CliError(f"{path}: invalid JSON ({exc.msg} at line {exc.lineno})") from exc
+
+
+def read_text(path: Path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise CliError(f"{path}: not UTF-8 text") from exc

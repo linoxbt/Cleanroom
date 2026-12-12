@@ -23,7 +23,8 @@ class has nothing testable in this milestone, say so in the suite's index.
 | startup | Starts the product from clean; the first request succeeds within the limit the requirements state. |
 
 ## Probe file header
-Every probe is one file and starts with these lines:
+Every probe is one file. Its first lines are this header. Each line may start with a
+comment marker (`#`, `//`, `--` or `;`) so the file stays valid code:
 
 ```
 id: P-<milestone>-<seq>
