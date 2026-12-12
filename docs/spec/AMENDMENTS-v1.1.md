@@ -1,0 +1,478 @@
+# Cleanroom Build Spec: amendments v1.0 → v1.1
+
+These amendments fix gaps, contradictions and undefined details in
+*Cleanroom Build Specification v1.0* (Mirror Labs, 2026-12-12, 28 pages).
+Where an amendment conflicts with v1.0, the amendment wins. Page numbers refer
+to the v1.0 PDF.
+
+Source tags are the same as in v1.0. **[V]** means verified on the live event page
+or official docs. **[P]** means the previous edition; it was re-read on 2026-12-12 at
+`github.com/band-ai/dark-factory-wearedevs/blob/main/docs/participant-guide.md`.
+**[VERIFY DAY 0]** means it must be tested on the real install.
+
+| ID | Topic | v1.0 location | Kind |
+|---|---|---|---|
+| AM-01 | Ticket schema vs. warden stamp | §6 p.14 | contradiction |
+| AM-02 | Schema validation without third-party packages | §6 p.14, §7 p.16 | gap |
+| AM-03 | barrier_audit: filesystem checks for all three seats | §7 p.17, §9 p.19 | gap + contradiction |
+| AM-04 | The Foreman's fingerprint oracle | §6 p.14, §4 p.10, §9 p.19 | residual risk |
+| AM-05 | Factory repo vs. submission repo | §12 p.23, §13 p.24 | ambiguity |
+| AM-06 | Who writes FACTORY.md and README.md | §12 p.23, §13 p.24 | ambiguity |
+| AM-07 | Default answers to the kick-off open questions | §16 p.27 | gap |
+| AM-08 | Task released before kick-off | §2 p.6, §14 p.25 | gap |
+| AM-09 | Task nouns in banned_words.txt vs. the hard prohibition | §14 p.25, §15 p.26 | contradiction |
+| AM-10 | The Examiner cannot run the reset command | §5 p.13, §7 p.17 | contradiction |
+| AM-11 | Sealed ratio hard-coded in the Examiner mandate | §5 p.13 | gap |
+| AM-12 | Shared definitions: canonical JSON, tokenizer, hashes | §6 p.14, §7 p.17 | underspecified |
+| AM-13 | ratchet.py cannot run probes | §7 p.17, §6 p.15 | contradiction |
+| AM-14 | "Exactly one human message" vs. dispatch rules | §7 p.17, §12 p.23 | ambiguity |
+| AM-15 | The address svc.py prints must reach the Examiner | §7 p.17, §9 p.20 | gap |
+| AM-16 | The Examiner's UI probes need an offline browser | §8 p.18, §9 p.19 | gap |
+| AM-17 | Dangling reference to "the factory probe guide" | §5 p.13 | dangling reference |
+| AM-18 | Acceptance criteria updated for the above | §15 p.26 | follow-on |
+
+Files changed with these amendments:
+
+- `factory/schema/ticket.schema.json`, for AM-01 and AM-02.
+- `mandates/foreman.md`, `mandates/builder.md` and `mandates/examiner.md`, for AM-04, AM-10, AM-11, AM-13 and AM-17.
+- `factory/probe-guide.md`, for AM-17.
+- `.gitignore`, for AM-05 and AM-09.
+
+---
+
+## AM-01: Ticket schema vs. warden stamp
+
+**Problem.** The v1.0 schema has `"additionalProperties": false` and no `stamp`
+property. Warden rule 6 appends `"stamp"` to the ticket, so every stamped
+ticket fails the schema, and `warden.py verify` cannot validate what it
+verifies. The stamp's input (`canonical_json`) is also undefined.
+
+**Fix (normative).**
+1. The schema declares `stamp` as an optional property:
+   `{"type":"string","pattern":"^WARDEN-OK v1 [0-9a-f]{64}$"}`.
+2. `warden.py check` **rejects any draft that already contains `stamp`**: exit 2,
+   rule `W0 pre-stamped`. A model can't forge its way past the warden.
+3. Stamp = `"WARDEN-OK v1 " + HMAC-SHA256(WARDEN_KEY, canonical_json(ticket
+   without "stamp")).hexdigest()`. `canonical_json` is defined in AM-12.
+4. `warden.py verify` requires `stamp` and validates the whole ticket against
+   the schema. It then removes `stamp`, recomputes the HMAC over the remainder and
+   compares with `hmac.compare_digest`. Key order and whitespace in the posted
+   ticket don't matter, because the HMAC is over the canonical form.
+5. The schema itself now enforces two rules that v1.0 left to prose:
+   - `example` is required when `level` is 2 and forbidden otherwise
+     (`if`/`then`/`else`). Warden rule 1 is unchanged; the schema now says the same thing.
+   - Every string field has `minLength: 1`.
+6. New warden rule 1b: the milestone number inside `ticket_id`
+   (`T-<milestone>-<seq>`) must equal the `milestone` field.
+
+**Tests.** A pre-stamped draft is rejected. A stamped ticket with reordered keys
+verifies. A ticket with one character changed after stamping fails verify.
+`level: 1` with `example` fails, `level: 2` without `example` fails, and a
+`ticket_id` and `milestone` that disagree fail.
+
+## AM-02: Schema validation without third-party packages
+
+**Problem.** §7 asks for "Python 3.11+, standard library first", and §6 asks for
+JSON Schema Draft 2020-12 validation. The standard library has no JSON Schema
+validator, and v1.0 doesn't say whether to vendor one.
+
+**Fix (normative).** Write `factory/schemalite.py`, a small validator that
+supports **only** these keywords:
+
+- `$schema`, `title`, `description` (ignored)
+- `type`, `properties`, `required`
+- `additionalProperties` (the value `false` only)
+- `pattern`, `minLength`, `maxLength`, `minimum`
+- `enum`, `const`
+- `if`, `then`, `else`, `not`
+
+It **fails closed**: if a schema uses any other keyword, it raises an error
+instead of ignoring the keyword. String lengths are counted in code points, as in
+Python's `len` and JSON Schema. `pattern` uses `re.search`, as JSON Schema does,
+so every pattern in the schema must be anchored. Tests cover each keyword. If
+the `jsonschema` package happens to be installed, a cross-check test compares the
+two validators' results on the same fixtures; otherwise that test is skipped.
+Nothing is vendored.
+
+## AM-03: barrier_audit: filesystem checks for all three seats
+
+**Problems.**
+1. Check 2 forbids any Examiner tool-event path outside `ws-examiner`, but the
+   Examiner must write fingerprint files to `/factory/artifacts/fp/`, which §9's
+   permissions allow. A clean run would be flagged.
+2. Only the Examiner's tool events are checked. A Builder that reads
+   `ws-examiner` or `artifacts/fp` is the worst possible leak, and v1.0 doesn't check for it.
+3. The CLI has no `--salt-env`, yet check 1 needs `FP_SALT` to fingerprint
+   messages to the Builder.
+4. Seat names in a BAND export are display names, so the audit needs a mapping
+   from those names to roles.
+
+**Fix (normative).** New CLI:
+
+```
+barrier_audit.py --transcript room.json --seats seats.json \
+  --fingerprints-dir /factory/artifacts/fp --salt-env FP_SALT --key-env WARDEN_KEY \
+  [--dispatches 1]
+```
+
+`seats.json` maps each display name to `foreman`, `builder`, `examiner` or
+`human`. The tool-event checks below replace v1.0 check 2:
+
+| Seat | Allowed paths in tool events | Always a violation |
+|---|---|---|
+| Examiner | `/factory/ws-examiner/**`; writes of `*.bin` under `/factory/artifacts/fp/` | Reading `/factory/ws-builder/**` or `/factory/ws-foreman/**`; any `docker`, `podman`, `skopeo`, `tar` or image command; web fetch |
+| Builder | `/factory/ws-builder/**` | Any path under `/factory/ws-examiner/**`, `/factory/artifacts/**` or `/factory/ws-foreman/**` |
+| Foreman | `/factory/ws-foreman/**`; read-only access to `/factory/ws-builder/**`; `/factory/artifacts/fp/**` **only as an argument to `warden.py`** (see AM-04) | Any path under `/factory/ws-examiner/**`; reading `FP_SALT` or `WARDEN_KEY` values (for example `printenv`, `env`, `echo $…`) |
+
+Paths are taken from tool-event arguments and shell command strings. Relative
+paths are resolved against the seat's working directory, and any `..` that leaves
+the allowed root is a violation. The transcript format is still [VERIFY DAY 0],
+so all parsing stays in one module. Output adds one count per seat:
+`fs_violations={foreman:n,builder:n,examiner:n}`.
+
+## AM-04: The Foreman's fingerprint oracle
+
+**Problem.** The Foreman holds `FP_SALT` and can read the fingerprint files. It
+can therefore hash any guessed phrase and test whether it appears in a probe.
+`warden.py` is also an oracle: if its block message names the matching 4-gram,
+it confirms probe wording. v1.0 doesn't mention this risk.
+
+**Fix (normative), defence in depth.**
+1. On a rule-5 block, `warden.py` prints **only** `BLOCK rule=5 fingerprint
+   hits=<n>`. It never prints the matching n-grams, their positions or their hashes.
+2. The Foreman reaches fingerprint data and `FP_SALT` **only through
+   `warden.py`**. The §4 "Can read" cell for the Foreman becomes: "Its own
+   workspace, the Builder repo (read-only), and the fingerprint folder through
+   warden.py only." The Foreman mandate says this in generic words.
+3. `config/opencode.foreman.jsonc` adds shell deny rules for `printenv*`, `env`,
+   `set`, `echo $*`, `cat /factory/artifacts/*`, `xxd *`, `od *` and `hexdump *`.
+   This is defence in depth only, since an interpreter can bypass it. The audit
+   (AM-03) is the control that counts.
+4. Ticket budget: after **3 rule-5 blocks on the same `ticket_id`**, the Foreman
+   records the issue as a gap with evidence and moves on (Foreman mandate, Tickets).
+   barrier_audit reports `fp_blocks_max_per_ticket`. More than 3 is a violation,
+   because it looks like someone is querying the warden to learn probe wording.
+5. FACTORY.md §3, "what the wall does NOT prevent", states this residual risk
+   explicitly next to semantic leakage.
+
+## AM-05: Factory repo vs. submission repo
+
+**Problem.** §13 names the repo `cleanroom-dark-factory`, while R1 step 1 creates a
+*fresh* repo for the submitted run. This repo (`linoxbt/Cleanroom`) is neither,
+and the spec doesn't say how files move from one to the other.
+
+**Fix (normative).**
+
+- **Factory repo: `linoxbt/Cleanroom` (this repo, public).** It holds everything
+  written before kick-off:
+  - `factory/` (scripts, tests, schema, config templates, probe guide)
+  - `mandates/` and the `design/` templates
+  - `docs/spec/`
+  - toy-rehearsal (R0) reports
+  
+  It must **never** contain `stage-N/`, task text, task nouns, keys, or exports of
+  dev runs on the real task. `.gitignore` enforces what it can.
+- **Freeze.** On Thu Dec 17, tag the frozen state `factory-v1.0`.
+- **Seed manifest.** `factory/SEED_MANIFEST` lists the paths copied into the
+  submission repo:
+  - `README.md` (a stub)
+  - `LICENSE`, `.gitignore`
+  - `mandates/`, `factory/`, `design/` templates
+- **Submission repo: fresh, public, MIT, e.g. `cleanroom-dark-factory`.** In R1
+  step 1, create it and copy in the manifest files from tag `factory-v1.0` as a
+  single human commit, "seed from factory-v1.0". All later history comes from
+  the seats.
+- **Disclosure.** The submission README links to the factory repo tag as "our own
+  earlier tools", which the event allows [V].
+
+## AM-06: Who writes FACTORY.md and README.md
+
+**Problem.** v1.0 marks this [P] without quoting the rule, and the build agent
+could take the FACTORY.md template as permission to write the prose itself.
+
+**Verified [P].** The previous edition said: "Write `README.md` and `FACTORY.md`
+yourself." README covers "team, track, and how to read this repository".
+FACTORY.md covers:
+- "seat ownership and setup, your design choices and the reasons for them"
+- "what you tried that failed, measured costs and time, and how your factory
+  catches a bad result"
+- enough detail "for another team to stand your factory up"
+
+**Fix (normative).**
+- **The build agent may write:** heading-only templates, and the tables
+  generated from `reports/` (metrics, audit, clean_check, ratchet, mutation),
+  which are machine output.
+- **Humans write** all the prose in both files. Any drafting help from an
+  assistant is disclosed in FACTORY.md §9, "reused tools".
+- The tables carry a "generated by `<script>` from `<file>`" line, so judges can
+  tell data from writing.
+
+## AM-07: Default answers to the kick-off open questions
+
+**Problem.** §16 lists 7 questions, but only Q1 has a fallback. If an answer
+doesn't come, the factory needs a default that is safe either way. Defaults go in
+the dispatch's operating parameters, never in the mandates.
+
+| # | Question | Default if unanswered | What it changes |
+|---|---|---|---|
+| 1 | Small-model definition | Every seat small and open-weight (v1.0) | Model profile only |
+| 2 | Build-step network | **[P] "Builds may fetch dependencies."** Products stay standard-library-only by default (Builder mandate), so the question rarely matters. clean_check builds with `--network none` first. If that fails but a networked build passes, the report says "needs build network", which counts as a failure only if organizers say builds are offline. | clean_check verdict wording |
+| 3 | Stage structure and rules | Previous edition [P]: `stage-1/`…`stage-4/`; a folder counts only if it passes at least half of each suite up to its number; a folder that also passes the next stage's whole suite claims nothing; a folder counts only if every earlier folder counts | Dispatch parameters, ratchet thresholds |
+| 4 | Official harness / practice track | If one exists, R0 uses its toy track and R2 runs its check command | Runbooks R0/R2 |
+| 5 | Transcript export | The full download, never "Download filtered" [P]. Rename it to `room.json` and don't edit it, except replacing secrets with `[REDACTED]`. | R1 step 6 |
+| 6 | Scoring weights | Record them; no change to the factory | — |
+| 7 | One dispatch or one per stage | One dispatch with every milestone. Fallback: one dispatch per milestone, which [P] allows ("each stage separately or all four at once") | barrier_audit `--dispatches` (AM-14) |
+
+## AM-08: Task released before kick-off
+
+**Problem.** The task may drop "about 2 days before kick-off" [V], and v1.0 only
+says "read the task if it has dropped".
+
+**Fix (normative).** "Design the band before kick-off. The run you submit starts
+at kick-off" [V].
+
+**Before kick-off, allowed:**
+- Reading the task.
+- Drafting public clarification questions.
+- Adding task nouns to the **local** banned list (AM-09).
+- Choosing models.
+
+**Before kick-off, not allowed:**
+- Product design notes, DESIGN drafts, prototypes, probes or example requests.
+- Any edit to mandates, scripts or config that uses task words.
+- Committing task text to either repo.
+
+Dev runs on the real task are still scheduled for Dec 15–16. They use throwaway
+rooms and repos and are never committed to the factory repo.
+
+## AM-09: Task nouns in banned_words.txt vs. the hard prohibition
+
+**Problem.** The schedule (p.25) adds task nouns to `factory/banned_words.txt`.
+The hard prohibition (p.26) bans task vocabulary in "mandates, scripts or
+config", and `factory/` is committed and seeded into the submission repo.
+
+**Fix (normative).** Use two lists:
+- **`factory/banned_words.txt` (committed, generic).** Language and framework
+  names, HTTP methods and status codes, path-like patterns (`/word`), data-format
+  and database names.
+- **`factory/banned_words.task.txt` (gitignored, local only).** Task nouns,
+  created at kick-off.
+
+Matching is whole-word and case-insensitive, except for HTTP method names,
+which match only in upper case (`POST`, `DELETE`). That way ordinary verbs in the
+mandates, such as "post a report" or "fix or delete it", are not flagged.
+`lint_mandates.py` accepts `--banned` more than once. The committed report
+`reports/lint.txt` records only the counts, for example "0 hits against N
+generic + M task terms", never the task terms themselves.
+
+## AM-10: The Examiner cannot run the reset command
+
+**Problem.** The Examiner mandate says "reset product state between probes with
+the reset command you were given". But `svc.py reset` runs docker in the Foreman
+workspace, and the Examiner is forbidden from running container commands and
+can't see that workspace. The SERVE envelope also sends a commit SHA to the
+Examiner, which goes beyond "a base URL only".
+
+**Fix (normative).**
+1. `svc.py up` also starts a **control listener** from the Foreman workspace on a
+   second port (default product port + 1). `POST <control>/reset` performs
+   down + up of the same image and returns `204` once the product answers its
+   start-up probe. It returns `409` while a reset is in progress. It accepts
+   nothing else and never echoes build output. A random per-serve token goes in
+   the path: `POST <control>/<token>/reset`.
+2. `svc.py up` prints exactly two lines, `url=<base>` and `reset=<control
+   url>`. `svc.py down` stops both the product and the control listener.
+3. The SERVE message sent to the Examiner carries no SHA. It uses an opaque serve id:
+   `[SERVE] milestone=N serve=<id> url=<base url> reset=<control url|none>`.
+   The Foreman keeps the serve-id-to-SHA mapping in `ws-foreman/logs/serves.json`.
+4. Mandates: the Foreman sends "only the two addresses the serve script prints",
+   and the Examiner resets "with the reset address you were given, if any".
+
+## AM-11: Sealed ratio hard-coded in the Examiner mandate
+
+**Problem.** The Examiner mandate hard-codes "one probe in five sealed during
+rehearsal runs, three in ten in the submitted run". The Examiner can't know which
+kind of run it is in, and the mandates must be byte-identical across R0, R1 and
+R3 (the reusability claim).
+
+**Fix (normative).** The mandate says to use "the sealed ratio given in the job's
+operating parameters". The dispatch already carries `Sealed ratio: 0.30`, and R0
+dispatches carry `0.20`. The split seed is the milestone number. This makes the
+split reproducible without any choice by the Examiner; integrity still comes from
+committing the hash before any feedback.
+
+## AM-12: Shared definitions: canonical JSON, tokenizer, hashes
+
+**Problem.** Several things are named but not defined: `canonical_json`,
+"tokenizes … split on non-alphanumerics", "whitespace normalization", and
+"sha256 over (sorted ids + file bytes)". If warden.py, fingerprint.py and
+barrier_audit.py implement them differently, the fingerprint check silently
+misses leaks.
+
+**Fix (normative).** All of these live in one module,
+`factory/cleanroom_common.py`, and every script imports it.
+
+| Name | Definition |
+|---|---|
+| `canonical_json(obj)` | `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")` |
+| `normalize_ws(s)` | `re.sub(r"\s+", " ", s).strip()`, used by warden rule 2 on both the quote and the requirements |
+| `tokens(s)` | `[t for t in re.split(r"[^0-9a-z]+", s.lower()) if t]`; any non-ASCII character is a separator |
+| `grams(s)` | Consecutive 4-tuples of `tokens(s)`, each joined with a single space |
+| `fp(gram)` | `HMAC-SHA256(key=FP_SALT.encode(), msg=gram.encode()).digest()`, 32 bytes |
+| Fingerprint file | The sorted, de-duplicated 32-byte digests concatenated, with no header; file length is a multiple of 32 |
+| Requirements exclusion | `fingerprint.py` drops every gram in `grams(requirements)` before hashing; warden excludes the same set |
+| Probe id | The `id:` value in the probe file's header, ASCII, sorted by byte value |
+| Sealed commit hash | SHA-256 of the UTF-8 text: `"cleanroom-envelope v1\n"` + `"milestone=<N>\nratio=<r>\nseed=<s>\n"` + one line per sealed probe in id order, `"<id> <sha256-hex of file bytes>\n"` |
+
+The `[SEALED-HASH]` envelope adds `ratio=<r> seed=<s>`, so anyone can recompute
+the hash later from `examiner-evidence/`.
+
+## AM-13: ratchet.py cannot run probes
+
+**Problem.** `ratchet.py check` "re-runs each frozen folder's own acceptance
+evidence" and warns if "folder N passes the Examiner's milestone N+1 working
+set". But ratchet runs in the Foreman workspace and the probes exist only in the
+Examiner's. Also, milestone N+1's probes don't exist yet when milestone N closes.
+
+**Fix (normative).** The work is split by who can do it:
+
+- **ratchet.py (Foreman, structural).**
+  - Frozen folders are unchanged (tree hash vs. `factory/frozen.json`).
+  - No symlinks and no nested `.git`.
+  - Diff stats from `stage-(N-1)` to `stage-N`.
+  - A clean_check result exists for every folder.
+  - Per-milestone thresholds are applied to the Examiner's reported counts
+    (next bullet).
+- **Cumulative counts (Examiner).** For folder N, the working set already covers
+  milestones 1..N (Examiner mandate), so FINDINGS reports counts per milestone:
+  `[FINDINGS] milestone=N run=<k> pass=1:x/y,2:x/y,…,N:x/y`. ratchet.py reads
+  these from the transcript and checks:
+  - our acceptance bar (default ≥ 90%) on milestone N;
+  - ≥ 50% on every earlier milestone, the [P] half-of-each rule.
+- **Claims-nothing (late re-check).** Once milestone N+1's working set exists,
+  the Foreman serves the frozen `stage-N/` and sends
+  `[RECHECK] milestone=N+1 folder=N url=… reset=…`. The Examiner replies
+  `[RECHECK-RESULT] milestone=N+1 folder=N pass=x/y` with counts only. If x = y,
+  the Foreman records a `claims-nothing risk` gap for folder N in the milestone
+  report. Frozen folders are never unfrozen.
+
+## AM-14: "Exactly one human message" vs. dispatch rules
+
+**Problem.** barrier_audit check 4 requires exactly one human message. The
+previous edition allowed one dispatch per stage [P], and v1.0 lets *handoffs* be
+split into numbered messages. Nothing allows a human to split a dispatch. A long
+task could hit a message-size limit, which is [VERIFY DAY 0].
+
+**Fix (normative).**
+- The human never splits a dispatch.
+- `--dispatches K` (default 1) sets the expected count. Every human message must
+  start with `@foreman JOB`, and there must be exactly K of them. Any other human
+  message is a violation.
+- On Day 0, test the largest realistic dispatch in a rehearsal room. If BAND
+  truncates or rejects it, switch to per-milestone dispatch (AM-07 Q7) and set `K`
+  to match.
+
+## AM-15: The address svc.py prints must reach the Examiner
+
+**Problem.** §9 Options A and B require different hosts in the URL (the host's
+gateway name vs. a LAN or tailnet address), but `svc.py up` has no way to choose
+the host.
+
+**Fix (normative).** Add `svc.py up … --bind <ip> --advertise-host <name>`:
+- Option A: `--bind 127.0.0.1` or the docker bridge address, with
+  `--advertise-host` set to the gateway name the Examiner sandbox resolves
+  [VERIFY DAY 0].
+- Option B: `--bind <tailnet ip> --advertise-host <tailnet ip>`.
+
+The same flags apply to the control listener (AM-10). Never bind `0.0.0.0` on a
+machine with a public interface.
+
+## AM-16: The Examiner's UI probes need an offline browser
+
+**Problem.** UI-state and UI-responsive probes use Playwright, but the Examiner's
+web fetch is denied and its sandbox has only its own workspace mounted. A
+browser can't be downloaded mid-run, and an install prompt would count as
+steering.
+
+**Fix (normative).** On Day 0, the Examiner sandbox gets Python 3.11+,
+Playwright and Chromium **preinstalled**, and a smoke test must pass with no
+network: open the hello-world container's URL at 390 px and 1280 px and take a
+screenshot. If that can't be done, the probe guide says to run UI probes through
+stdlib HTTP checks of the served markup only, and FACTORY.md records the reduced
+coverage.
+
+## AM-17: Dangling reference to "the factory probe guide"
+
+**Problem.** The Examiner mandate says "Cover every probe class in the factory
+probe guide", but no such file exists. The classes are only in §8 of the PDF,
+which the Examiner can't read.
+
+**Fix (normative).** Add `factory/probe-guide.md`, which is generic, with no task
+words. It holds the 12 probe classes, the probe file header format, runner
+rules and the report formats. R1 step 2 copies it into `ws-examiner/`.
+
+## AM-18: Acceptance criteria updated
+
+The §15 criteria change as follows. All are P0 unless marked.
+
+- **A7** (warden) adds:
+  - a pre-stamped draft is rejected;
+  - a rule-5 block prints no n-gram text;
+  - a stamp still verifies after its keys are reordered;
+  - `ticket_id` and `milestone` disagreeing fails;
+  - the `level`/`example` coupling is enforced by the schema.
+- **A8** (envelope) adds a fixed test vector for the sealed commit hash (AM-12).
+- **A10** (barrier_audit) adds seeded violations for each seat's filesystem
+  rule, and the Examiner's legitimate write to `artifacts/fp` is **not** flagged.
+- **A14 (new).** The Examiner sandbox resets the product through the control
+  address, and still can't run any container command.
+- **A15 (new).** Playwright and Chromium run with no network inside the Examiner
+  sandbox (AM-16). Otherwise the fallback is documented.
+- **A16 (new).** Exporting the seed manifest from the tag gives a tree with:
+  - no `stage-N/`;
+  - no keys (secrets_scan clean);
+  - zero hits from a lint of every file against both banned lists.
+
+---
+
+## Dispatch template v1.1 (replaces p.23)
+
+```
+@foreman  JOB
+Source: <event name>, task as published at <url>, retrieved <timestamp>.
+Below is the complete task, every milestone, verbatim. After it: operating parameters.
+
+<paste the complete task text, all milestones, verbatim>
+
+Operating parameters
+- Milestones to attempt: <list>.
+- Working-set bar for the current milestone: <x>%. Threshold for every earlier milestone: 50%.
+- Sealed ratio: 0.30 (rehearsals: 0.20). Split seed: the milestone number.
+- Product folders: stage-1/ ... stage-N/ at the repo root, each self-contained with Dockerfile and RUN.md.
+- Product limits: one image, no outbound network, 2 vCPU, 2 GiB.
+- Public clarifications published by the organizers before this dispatch: <paste verbatim, or "none">.
+```
+
+## Mandate change log (v1.0 → v1.1)
+
+The mandates are saved in `mandates/`. Every change below is generic: no task
+words, endpoints, fields, codes, languages or framework names.
+
+| File | Change | Amendment |
+|---|---|---|
+| foreman.md | "commit ids" added to what is never forwarded to the Examiner | AM-10 |
+| foreman.md | New "never": read fingerprint data or key material directly | AM-04 |
+| foreman.md | Serve: send only the two addresses the serve script prints | AM-10 |
+| foreman.md | Tickets: never write a stamp; rewrite from the requirements, not by trial and error; at most 3 fingerprint blocks per ticket | AM-01, AM-04 |
+| foreman.md | New "Re-checks" section: counts per milestone; late re-check of the previous frozen folder | AM-13 |
+| foreman.md | Accept: earlier-milestone threshold; ratchet wording is now structural | AM-13 |
+| builder.md | "Vendor every dependency" → "Prefer the standard library. If a dependency is unavoidable, vendor it." | AM-07 Q2 |
+| foreman.md | "a JSON object" → "a structured object" (the v1.0 wording used a data-format name, which the generic banned list now bans) | AM-09 |
+| builder.md | "commit SHA" → "commit id" (no behaviour change) | — |
+| examiner.md | Never accept commit ids; "addresses" (plural) | AM-10 |
+| examiner.md | "factory probe guide" → "the probe guide in your workspace" | AM-17 |
+| examiner.md | Sealed ratio comes from the operating parameters; seed = milestone number | AM-11 |
+| examiner.md | Reset through the reset address; counts per milestone first; new re-check duty | AM-10, AM-13 |
+
+Run `factory/lint_mandates.py` against both banned lists after any edit (AM-09).
+The `Model:` lines stay as placeholders until models are chosen on Day 0.

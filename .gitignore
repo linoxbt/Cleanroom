@@ -1,0 +1,26 @@
+# Keys and secrets: never committed (spec §7 build notes, AM-05)
+.env
+.env.*
+*.key
+WARDEN_KEY*
+FP_SALT*
+**/keys/
+
+# Task vocabulary stays local (AM-09)
+factory/banned_words.task.txt
+
+# Real-task material never enters the factory repo (AM-05, AM-08)
+stage-*/
+runs/
+task/
+*.task.md
+
+# Transcripts of dev runs on the real task (only R0 toy reports may be committed)
+room*.json
+!factory/tests/fixtures/**/room*.json
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
