@@ -39,6 +39,10 @@ interpretation: none | <the reading you chose, in one sentence>
 - Every probe starts from a known state. If you were given a reset address, call
   it before each probe that depends on state.
 - A probe passes or fails. It never retries until it passes.
+- On failure, a probe prints one plain sentence as its last line of output, then
+  exits non-zero. That sentence is what reaches the room. Never put inputs or
+  expected values in it. Assertion messages and tracebacks are never reported,
+  only the exception type.
 
 ## Reports
 - Findings report: first the pass counts for each milestone, then one line per
