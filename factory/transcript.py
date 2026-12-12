@@ -1,0 +1,205 @@
+"""transcript.py: the one module that knows what a room export looks like.
+
+Spec §7 build notes: "Keep the parser in one module so a format change is a
+one-file fix." The BAND export format is [VERIFY DAY 0]. Two inputs are supported:
+
+1. The normalised format, which tests use and which other tools can produce:
+
+       {"format": "cleanroom-transcript-v1",
+        "events": [
+          {"kind": "message", "sender": "Foreman", "mentions": ["Builder"], "text": "..."},
+          {"kind": "tool", "sender": "Examiner", "tool": "bash", "input": "...", "output": "..."}
+        ]}
+
+2. Anything else is walked heuristically. A dict counts as:
+   * a message if it has a text-like key and a sender-like key;
+   * a tool event if it has a tool-name-like key and an input-like key.
+
+   Events are ordered by timestamp when every event has one, otherwise in walk
+   order. Dicts that carry a type or kind field but match neither shape are
+   counted as `unrecognised`. On Day 0, check that count against a real export
+   and adjust the key lists below.
+
+Mentions: explicit mention lists are used when present. Otherwise mentions are
+parsed from "@Name" in the text against the known seat names.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+NORMALISED = "cleanroom-transcript-v1"
+
+TEXT_KEYS = ("text", "content", "body", "message", "markdown")
+SENDER_KEYS = ("sender", "author", "from", "agent", "user", "sender_name", "senderName", "author_name",
+               "participant", "speaker")
+NAME_KEYS = ("name", "display_name", "displayName", "handle", "username", "title")
+TOOL_KEYS = ("tool", "tool_name", "toolName", "function", "command_name")
+INPUT_KEYS = ("input", "args", "arguments", "parameters", "params", "command")
+OUTPUT_KEYS = ("output", "result", "stdout", "response", "observation")
+MENTION_KEYS = ("mentions", "mentioned", "recipients", "to")
+TIME_KEYS = ("timestamp", "created_at", "createdAt", "ts", "time", "date")
+TYPE_KEYS = ("type", "kind", "event", "event_type")
+
+
+@dataclass
+class Event:
+    index: int
+    kind: str  # "message" or "tool"
+    sender: str
+    text: str = ""
+    tool: str = ""
+    input: str = ""
+    output: str = ""
+    mentions: list[str] = field(default_factory=list)
+
+    @property
+    def all_text(self) -> str:
+        return "\n".join(x for x in (self.text, self.input, self.output) if x)
+
+
+@dataclass
+class Transcript:
+    events: list[Event]
+    unrecognised: int = 0
+    source_format: str = NORMALISED
+
+    @property
+    def messages(self) -> list[Event]:
+        return [e for e in self.events if e.kind == "message"]
+
+    @property
+    def tools(self) -> list[Event]:
+        return [e for e in self.events if e.kind == "tool"]
+
+
+class TranscriptError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------- parsing
+
+
+def _stringify(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    return json.dumps(v, ensure_ascii=False, sort_keys=True)
+
+
+def _name_of(v: Any) -> str:
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for k in NAME_KEYS:
+            if isinstance(v.get(k), str):
+                return v[k]
+    return ""
+
+
+def _first(d: dict, keys: Iterable[str]) -> tuple[str | None, Any]:
+    for k in keys:
+        if k in d and d[k] not in (None, ""):
+            return k, d[k]
+    return None, None
+
+
+def _mention_list(v: Any) -> list[str]:
+    if isinstance(v, list):
+        return [n for n in (_name_of(x) for x in v) if n]
+    if isinstance(v, str):
+        return [v]
+    return []
+
+
+def parse_mentions(text: str, names: Iterable[str]) -> list[str]:
+    """Seat names mentioned as @Name, in order of first appearance."""
+    found = []
+    for name in set(names):
+        m = re.search(r"(?<![\w@])@" + re.escape(name) + r"(?![\w-])", text, re.IGNORECASE)
+        if m:
+            found.append((m.start(), name))
+    return [name for _, name in sorted(found)]
+
+
+def _from_normalised(data: dict) -> Transcript:
+    events = []
+    for i, raw in enumerate(data.get("events", [])):
+        kind = raw.get("kind")
+        if kind not in ("message", "tool"):
+            raise TranscriptError(f"event {i}: kind must be message or tool")
+        events.append(Event(index=i, kind=kind, sender=str(raw.get("sender", "")),
+                            text=_stringify(raw.get("text")), tool=str(raw.get("tool", "")),
+                            input=_stringify(raw.get("input")), output=_stringify(raw.get("output")),
+                            mentions=[str(m) for m in raw.get("mentions", [])]))
+    return Transcript(events)
+
+
+def _walk(node: Any, out: list, counters: dict) -> None:
+    if isinstance(node, dict):
+        tool_k, tool_v = _first(node, TOOL_KEYS)
+        in_k, in_v = _first(node, INPUT_KEYS)
+        text_k, text_v = _first(node, TEXT_KEYS)
+        sender_k, sender_v = _first(node, SENDER_KEYS)
+        ts = _first(node, TIME_KEYS)[1]
+        if tool_k and in_k:
+            out.append(("tool", node, ts))
+            return
+        if text_k and sender_k and isinstance(text_v, str):
+            out.append(("message", node, ts))
+            # tool events can be nested inside messages
+            for k, v in node.items():
+                if k not in (text_k, sender_k):
+                    _walk(v, out, counters)
+            return
+        if _first(node, TYPE_KEYS)[0] is not None and not any(isinstance(v, (dict, list)) for v in node.values()):
+            counters["unrecognised"] += 1
+        for v in node.values():
+            _walk(v, out, counters)
+    elif isinstance(node, list):
+        for v in node:
+            _walk(v, out, counters)
+
+
+def _from_heuristic(data: Any) -> Transcript:
+    found: list = []
+    counters = {"unrecognised": 0}
+    _walk(data, found, counters)
+    if found and all(ts is not None for _, _, ts in found):
+        try:
+            found.sort(key=lambda t: t[2])
+        except TypeError:
+            pass
+    events = []
+    for i, (kind, node, _) in enumerate(found):
+        sender = _name_of(_first(node, SENDER_KEYS)[1])
+        if kind == "tool":
+            events.append(Event(index=i, kind="tool", sender=sender,
+                                tool=_name_of(_first(node, TOOL_KEYS)[1]) or _stringify(_first(node, TOOL_KEYS)[1]),
+                                input=_stringify(_first(node, INPUT_KEYS)[1]),
+                                output=_stringify(_first(node, OUTPUT_KEYS)[1])))
+        else:
+            events.append(Event(index=i, kind="message", sender=sender, text=_first(node, TEXT_KEYS)[1],
+                                mentions=_mention_list(_first(node, MENTION_KEYS)[1])))
+    return Transcript(events, counters["unrecognised"], "heuristic")
+
+
+def load(path: Path, seat_names: Iterable[str] = ()) -> Transcript:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise TranscriptError(f"{path}: not JSON ({exc.msg})") from exc
+    if isinstance(data, dict) and data.get("format") == NORMALISED:
+        t = _from_normalised(data)
+    else:
+        t = _from_heuristic(data)
+    names = list(seat_names)
+    for e in t.events:
+        if e.kind == "message" and not e.mentions:
+            e.mentions = parse_mentions(e.text, names)
+    return t

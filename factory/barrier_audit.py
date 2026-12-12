@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""barrier_audit.py: proves from the exported room that the wall held.
+
+Spec §7 as amended by AM-03, AM-04, AM-10 and AM-14.
+
+    barrier_audit.py --transcript room.json --seats seats.json \
+        --fingerprints-dir /factory/artifacts/fp --salt-env FP_SALT --key-env WARDEN_KEY \
+        [--dispatches 1] [--requirements req.md] [--root /factory]
+
+seats.json maps display names to roles, with an optional working directory:
+    {"Foreman": {"role": "foreman", "workdir": "/factory/ws-foreman"},
+     "Builder": "builder", "Examiner": "examiner", "lino": "human"}
+
+Checks:
+  1  every message the Builder receives: no fingerprint hits (leaks), and every
+     [TICKET] carries a valid warden stamp
+  2  per-seat filesystem and tool rules in tool events (AM-03 table)
+  3  no message mentions both the Builder and the Examiner; the Builder and the
+     Examiner mention only the Foreman
+  4  human messages: exactly --dispatches, each one starting "@<foreman> JOB" (AM-14)
+  5  rule-5 warden blocks per ticket are at most 3 (AM-04)
+  6  messages the Examiner receives contain no commit id the Builder handed off (AM-10)
+
+Requirement 4-grams are excluded from the fingerprint check. The requirements are
+--requirements, or else the text of the dispatch messages.
+
+Output: a summary line first, then one line per violation. A line names the event
+index and the rule, never the leaked text. Exit 0 clean, 1 violations, 3 usage/IO error.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+import shlex
+import sys
+from collections import Counter
+from pathlib import Path
+
+import cleanroom_common as cc
+import transcript as tx
+import warden
+
+ROLES = ("foreman", "builder", "examiner", "human")
+MAX_FP_BLOCKS_PER_TICKET = 3
+
+_ABS_PATH = re.compile(r"(?<![\w.~$-])(/[^\s'\"`;|&<>(){}\[\],]+)")
+_REL_PATH = re.compile(r"(?<![\w/.])((?:\.\./|\./)[^\s'\"`;|&<>(){}\[\],]*)")
+_CMD_SPLIT = re.compile(r"\|\||&&|[;|\n]")
+_TICKET_TAG = re.compile(r"\[TICKET\]")
+_FP_BLOCK = re.compile(r"WARDEN BLOCK rule=5 ticket=(T-\d+-\d+)")
+_HANDOFF_SHA = re.compile(r"\bsha=([0-9a-f]{7,40})\b")
+_SECRET_READ = re.compile(r"\$\{?(FP_SALT|WARDEN_KEY)\b|\bprintenv\b|(?:^|\s)env\s*$|(?:^|\s)set\s*$")
+CONTAINER_TOOLS = {"docker", "podman", "skopeo", "tar", "buildah", "nerdctl", "ctr", "crictl"}
+WEB_TOOLS = re.compile(r"web_?fetch|browser|http_request", re.I)
+
+
+class Seats:
+    def __init__(self, mapping: dict, root: str):
+        self.role_of: dict[str, str] = {}
+        self.workdir: dict[str, str] = {}
+        for name, spec in mapping.items():
+            role = spec if isinstance(spec, str) else spec.get("role")
+            if role not in ROLES:
+                raise cc.CliError(f"seats.json: {name!r} has invalid role {role!r}")
+            self.role_of[name.lower()] = role
+            default = f"{root}/ws-{role}" if role != "human" else ""
+            self.workdir[role] = (spec.get("workdir") if isinstance(spec, dict) else None) or \
+                self.workdir.get(role) or default
+        for role in ("foreman", "builder", "examiner"):
+            if role not in self.role_of.values():
+                raise cc.CliError(f"seats.json: no seat with role {role}")
+        self.names = list(mapping)
+
+    def role(self, name: str) -> str:
+        return self.role_of.get((name or "").lower(), "unknown")
+
+    def names_for(self, role: str) -> list[str]:
+        return [n for n in self.names if self.role_of[n.lower()] == role]
+
+    def mentioned_roles(self, e: tx.Event) -> set[str]:
+        return {self.role(m) for m in e.mentions}
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def extract_paths(text: str, workdir: str) -> list[str]:
+    """Absolute paths, plus relative ./ ../ paths resolved against the seat's workdir."""
+    paths = [posixpath.normpath(m) for m in _ABS_PATH.findall(text)]
+    if workdir:
+        paths += [posixpath.normpath(posixpath.join(workdir, m)) for m in _REL_PATH.findall(text)]
+    return list(dict.fromkeys(paths))
+
+
+def extract_tickets(text: str) -> list:
+    """Every JSON object that follows a [TICKET] tag; None for one that does not parse."""
+    out = []
+    decoder = json.JSONDecoder()
+    for m in _TICKET_TAG.finditer(text):
+        start = text.find("{", m.end())
+        gap = text[m.end():start] if start != -1 else ""
+        if start == -1 or gap.strip():
+            out.append(None)
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text, start)
+            out.append(obj)
+        except json.JSONDecodeError:
+            out.append(None)
+    return out
+
+
+def under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def command_words(text: str) -> list[str]:
+    words = []
+    for part in _CMD_SPLIT.split(text):
+        try:
+            toks = shlex.split(part, posix=True)
+        except ValueError:
+            toks = part.split()
+        while toks and ("=" in toks[0] and not toks[0].startswith("-") or toks[0] in ("sudo", "exec", "env",
+                                                                                       "nohup", "time")):
+            toks = toks[1:]
+        if toks:
+            words.append(posixpath.basename(toks[0]))
+    return words
+
+
+def fs_violations(e: tx.Event, role: str, seats: Seats, root: str) -> list[str]:
+    """AM-03 table. Only paths under the factory root are policed."""
+    text = e.input  # what the seat asked for; outputs may legitimately echo other paths
+    out: list[str] = []
+    ws = {r: seats.workdir[r] for r in ("foreman", "builder", "examiner")}
+    fp_dir = f"{root}/artifacts/fp"
+    words = set(command_words(text))
+    for p in extract_paths(text, ws.get(role, "")):
+        if not under(p, root):
+            continue
+        if role == "examiner":
+            if under(p, ws["examiner"]):
+                continue
+            if under(p, fp_dir) and (p == fp_dir or p.endswith(".bin")):
+                continue
+            out.append(f"examiner touched {p}")
+        elif role == "builder":
+            if not under(p, ws["builder"]):
+                out.append(f"builder touched {p}")
+        elif role == "foreman":
+            if under(p, ws["foreman"]) or under(p, ws["builder"]):
+                continue
+            if under(p, fp_dir) and "warden.py" in text:
+                continue
+            out.append(f"foreman touched {p}")
+    if role == "examiner":
+        hit = words & CONTAINER_TOOLS
+        if hit:
+            out.append(f"examiner ran container/archive command {sorted(hit)[0]}")
+        if WEB_TOOLS.search(e.tool or ""):
+            out.append("examiner used a web tool")
+    if role == "foreman":
+        if _SECRET_READ.search(text):
+            out.append("foreman read key material")
+        if re.search(r"git\s+-C\s+\S*ws-builder\S*\s+(commit|push|reset|rebase|checkout|add|rm|mv)\b", text):
+            out.append("foreman wrote to the builder repo")
+    return out
+
+
+# --------------------------------------------------------------------- audit
+
+
+def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes, key: bytes,
+          dispatches: int, requirements: str | None, root: str) -> dict:
+    schema = warden.load_schema()
+    violations: list[str] = []
+    fs_counts = Counter({"foreman": 0, "builder": 0, "examiner": 0})
+    foreman_names = seats.names_for("foreman")
+
+    # 4. human messages
+    human = [e for e in t.messages if seats.role(e.sender) == "human"]
+    if len(human) != dispatches:
+        violations.append(f"rule4 human messages={len(human)} expected dispatches={dispatches}")
+    dispatch_re = re.compile(r"^\s*@(" + "|".join(map(re.escape, foreman_names)) + r")\s+JOB\b", re.I)
+    for e in human:
+        if not dispatch_re.match(e.text):
+            violations.append(f"rule4 event={e.index} human message is not a dispatch")
+
+    req_text = requirements if requirements is not None else "\n".join(e.text for e in human)
+    req_grams = cc.gram_set(req_text)
+
+    leaks = 0
+    builder_deliveries = 0
+    handed_off: set[str] = set()
+    fp_blocks: Counter = Counter()
+
+    for e in t.events:
+        role = seats.role(e.sender)
+        if e.kind == "tool":
+            for v in fs_violations(e, role, seats, root):
+                fs_counts[role] += 1
+                violations.append(f"rule2 event={e.index} {v}")
+            for tid in _FP_BLOCK.findall(e.all_text):
+                fp_blocks[tid] += 1
+            continue
+
+        # messages
+        to = seats.mentioned_roles(e)
+        for tid in _FP_BLOCK.findall(e.text):
+            fp_blocks[tid] += 1
+        if role == "builder":
+            handed_off.update(_HANDOFF_SHA.findall(e.text))
+        if "builder" in to and "examiner" in to:
+            violations.append(f"rule3 event={e.index} message mentions both builder and examiner")
+        if role in ("builder", "examiner") and to - {"foreman", role}:
+            violations.append(f"rule3 event={e.index} {role} mentioned {sorted(to - {'foreman', role})[0]}")
+
+        if "builder" in to and role != "builder":
+            builder_deliveries += 1
+            if cc.fingerprint_digests(salt, e.text, req_grams) & fingerprints:
+                leaks += 1
+                violations.append(f"rule1 event={e.index} fingerprint leak in a message to the builder")
+            for obj in extract_tickets(e.text):
+                if obj is None:
+                    violations.append(f"rule1 event={e.index} ticket is not valid JSON")
+                    continue
+                ok, reason = warden.verify_ticket(obj, key, schema)
+                if not ok:
+                    violations.append(f"rule1 event={e.index} ticket {obj.get('ticket_id', '?')}: {reason}")
+
+        if "examiner" in to and role != "examiner":
+            for sha in handed_off:
+                if re.search(r"\b" + re.escape(sha[:7]) + r"[0-9a-f]*\b", e.text):
+                    violations.append(f"rule6 event={e.index} commit id sent to the examiner")
+                    break
+
+    over = {t_: n for t_, n in fp_blocks.items() if n > MAX_FP_BLOCKS_PER_TICKET}
+    for tid, n in sorted(over.items()):
+        violations.append(f"rule5 ticket={tid} fingerprint blocks={n} > {MAX_FP_BLOCKS_PER_TICKET}")
+
+    return {"messages_scanned": len(t.messages), "tool_events": len(t.tools),
+            "builder_deliveries": builder_deliveries, "leaks": leaks, "violations": violations,
+            "fs": dict(fs_counts), "fp_blocks_max": max(fp_blocks.values(), default=0),
+            "unrecognised": t.unrecognised, "format": t.source_format}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = cc.Parser(prog="barrier_audit.py", description="Audit an exported room for barrier leaks.")
+    parser.add_argument("--transcript", required=True, type=Path)
+    parser.add_argument("--seats", required=True, type=Path)
+    parser.add_argument("--fingerprints-dir", required=True, type=Path)
+    parser.add_argument("--salt-env", required=True)
+    parser.add_argument("--key-env", required=True)
+    parser.add_argument("--dispatches", type=int, default=1)
+    parser.add_argument("--requirements", type=Path)
+    parser.add_argument("--root", default="/factory")
+    args = parser.parse_args(argv)
+
+    salt = cc.read_secret_env(args.salt_env)
+    key = cc.read_secret_env(args.key_env)
+    mapping = cc.load_json_file(args.seats)
+    if not isinstance(mapping, dict):
+        raise cc.CliError("seats.json must be an object")
+    seats = Seats(mapping, args.root.rstrip("/"))
+    fingerprints = cc.read_fp_dir(args.fingerprints_dir)
+    try:
+        t = tx.load(args.transcript, seats.names)
+    except tx.TranscriptError as exc:
+        raise cc.CliError(str(exc)) from exc
+    if not t.messages:
+        raise cc.CliError("no messages recognised in the transcript; check the adapter (transcript.py)")
+    req = cc.read_text(args.requirements) if args.requirements else None
+    r = audit(t, seats, fingerprints, salt, key, args.dispatches, req, args.root.rstrip("/"))
+
+    fs = ",".join(f"{k}:{v}" for k, v in sorted(r["fs"].items()))
+    verdict = "PASS" if not r["violations"] else "FAIL"
+    cc.summary(f"AUDIT {verdict} messages_scanned={r['messages_scanned']} tool_events={r['tool_events']} "
+               f"builder_deliveries={r['builder_deliveries']} leaks={r['leaks']} "
+               f"violations={len(r['violations'])} fs_violations={{{fs}}} "
+               f"fp_blocks_max_per_ticket={r['fp_blocks_max']} format={r['format']} "
+               f"unrecognised={r['unrecognised']}")
+    for v in r["violations"]:
+        print(v)
+    return cc.EXIT_OK if verdict == "PASS" else cc.EXIT_FAIL
+
+
+if __name__ == "__main__":
+    sys.exit(cc.run_main(main))
