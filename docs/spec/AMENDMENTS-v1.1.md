@@ -473,6 +473,7 @@ words, endpoints, fields, codes, languages or framework names.
 | examiner.md | "factory probe guide" → "the probe guide in your workspace" | AM-17 |
 | examiner.md | Sealed ratio comes from the operating parameters; seed = milestone number | AM-11 |
 | examiner.md | Reset through the reset address; counts per milestone first; new re-check duty | AM-10, AM-13 |
+| all three | New line under the heading: "The command card in your workspace gives the exact command for every factory tool you use." (the cards are written by `setup_workspaces.py`; mandates stay free of script names and paths) | Phase 5 |
 
 Run `factory/lint_mandates.py` against both banned lists after any edit (AM-09).
 The `Model:` lines stay as placeholders until models are chosen on Day 0.

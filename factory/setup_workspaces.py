@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""setup_workspaces.py: lay out /factory for one run (spec §9, R1 steps 1–2).
+
+    setup_workspaces.py --root /factory --repo <submission repo url or path> --human <name>
+                        [--fresh] [--rotate-keys] [--factory-src <factory repo checkout>]
+
+Creates (idempotent unless --fresh):
+
+    <root>/ws-foreman/     mode 700. factory/ (all scripts), bin/fx, .keys/cleanroom.env
+                           (FP_SALT, WARDEN_KEY), seats.json, logs/, rulings/, job/, opencode.jsonc
+    <root>/ws-builder/     a fresh clone of the submission repo, plus opencode.jsonc
+                           (kept out of git through .git/info/exclude)
+    <root>/ws-examiner/    a new private probe repo: probes/, envelope/, factory/ (Examiner
+                           tools only), bin/fx, .keys/cleanroom.env (FP_SALT only), opencode.jsonc
+    --harness claude installs .claude/settings.json (the fallback) instead of opencode.jsonc.
+    <root>/artifacts/fp/   fingerprint files: the Examiner writes, the Foreman reads through warden.py
+
+--fresh removes ws-builder, ws-examiner and artifacts first, as R1 requires: a fresh
+product clone, an empty probe repo and new keys. ws-foreman logs are kept.
+--rotate-keys generates new keys without touching anything else.
+
+Seats run factory scripts through their workspace wrapper, for example
+`bin/fx warden.py check ...`. The wrapper loads that workspace's keys, so no seat
+ever types a key or needs it in its environment.
+
+Exit codes: 0 ok, 1 a step failed, 3 usage/IO error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import cleanroom_common as cc
+
+HERE = Path(__file__).resolve().parent
+EXAMINER_TOOLS = ["cleanroom_common.py", "fingerprint.py", "envelope.py", "probe_runner.py",
+                  "probe-guide.md", "selftest.py"]
+BUILDER_TOOLS = ["selftest.py", "cleanroom_common.py"]
+
+FX = """#!/usr/bin/env bash
+# fx <script> [args...]: run a factory script with this workspace's keys loaded.
+# Keys never appear on the command line or in the room.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script="${1:-}"
+[[ -n $script ]] || { echo "USAGE fx <script> [args...]"; exit 3; }
+shift
+[[ $script =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "USAGE bad script name"; exit 3; }
+if [[ -f "$HERE/.keys/cleanroom.env" ]]; then set -a; . "$HERE/.keys/cleanroom.env"; set +a; fi
+path="$HERE/factory/$script"
+[[ -f $path ]] || { echo "USAGE no such factory script: $script"; exit 3; }
+case $script in
+  *.py) exec python3 "$path" "$@" ;;
+  *.sh) exec bash "$path" "$@" ;;
+  *) echo "USAGE unsupported script type: $script"; exit 3 ;;
+esac
+"""
+
+
+# Command cards: one per seat, written to the workspace as COMMANDS.md. Generic: no task words.
+CARDS = {
+    "foreman": """# Command card: Foreman
+Run every factory script through `bin/fx`, which loads this workspace's keys.
+Never print, cat or echo anything under .keys or {root}/artifacts.
+
+| Step | Command |
+|---|---|
+| Check a draft ticket (stdin) | `bin/fx warden.py check --ticket - --requirements job/requirements.md --fingerprints {root}/artifacts/fp` |
+| Verify a stamped ticket | `bin/fx warden.py verify --ticket -` |
+| Serve a handed-off commit | `bin/fx svc.py up --repo {root}/ws-builder --sha <commit> --folder stage-N --port 18080 --advertise-host <address the Examiner can reach>` |
+| Reset / stop / status | `bin/fx svc.py reset --port 18080`, `bin/fx svc.py down --port 18080`, `bin/fx svc.py status --port 18080` |
+| Clean build check | `bin/fx clean_check.sh {root}/ws-builder stage-N --ref <commit>` |
+| Ratchet before acceptance | `bin/fx ratchet.py check --repo {root}/ws-builder --upto N --counts "1:x/y,..."` |
+| Freeze an accepted folder | `bin/fx ratchet.py freeze --repo {root}/ws-builder --folder stage-N` |
+| Audit the exported room | `bin/fx barrier_audit.py --transcript room.json --seats seats.json --fingerprints-dir {root}/artifacts/fp` |
+
+Send the Examiner only the `url=` and `reset=` lines that `svc.py up` prints. Never a commit id.
+""",
+    "examiner": """# Command card: Examiner
+Run every factory script through `bin/fx`, which loads this workspace's keys.
+Never print, cat or echo anything under .keys.
+
+| Step | Command |
+|---|---|
+| Probe guide | `factory/probe-guide.md` |
+| Split milestone N | `bin/fx envelope.py split --probes probes --milestone N --ratio <sealed ratio> --seed N` |
+| Commit the split, get the hash line | `git add -A && git commit -m "probes mN" && bin/fx envelope.py commit --probes probes --milestone N` |
+| Fingerprint the probes | `bin/fx fingerprint.py export --probes probes --requirements <requirements file> --out {root}/artifacts/fp/mN.bin` |
+| Run the working set | `bin/fx probe_runner.py run --probes probes --url <url> --reset <reset> --list envelope/mN.working` |
+| Re-check milestone N | the same command with `--milestone N`; report pass counts only |
+| Open the sealed set (once) | `bin/fx envelope.py open --probes probes --milestone N --expect <posted sha256> --url <url> --reset <reset>` |
+| Wall self-test | `bin/fx selftest.py --role examiner --root {root} --url <url>` |
+
+Post only the `[SEALED-HASH]` and `[SEALED-OPEN]` lines and runner summaries. Never probe bodies.
+""",
+    "builder": """# Command card: Builder
+
+| Step | Command |
+|---|---|
+| Design note template | `design/TEMPLATE.md` |
+| Your own checks | whatever you write from the requirements, committed with the product |
+| Wall self-test | `python3 .cleanroom/selftest.py --role builder --root {root}` |
+
+Hand off with: milestone, commit id, what changed, tickets addressed, what is unfinished.
+""",
+}
+
+def sh(*cmd: str, cwd: Path | None = None) -> str:
+    p = subprocess.run(list(cmd), cwd=cwd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise _Failed(f"{' '.join(cmd[:3])}: {p.stderr.strip()[:300]}")
+    return p.stdout
+
+
+class _Failed(Exception):
+    pass
+
+
+def write(path: Path, text: str, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if mode is not None:
+        path.chmod(mode)
+
+
+def copy_tools(src: Path, dest: Path, names: list[str] | None) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    if names is None:
+        ignore = shutil.ignore_patterns("tests", "__pycache__", "*.pyc", "banned_words.task.txt")
+        shutil.copytree(src, dest, dirs_exist_ok=True, ignore=ignore)
+        return
+    for n in names:
+        shutil.copy2(src / n, dest / n)
+
+
+def exclude_locally(repo: Path, patterns: list[str]) -> None:
+    info = repo / ".git" / "info" / "exclude"
+    info.parent.mkdir(parents=True, exist_ok=True)
+    existing = info.read_text() if info.exists() else ""
+    add = [p for p in patterns if p not in existing.splitlines()]
+    if add:
+        info.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n") + "\n".join(add) + "\n")
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    out = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip()
+    return out
+
+
+def write_keys(path: Path, values: dict[str, str]) -> None:
+    body = "# Generated by setup_workspaces.py. Never commit, never paste into the room.\n"
+    body += "".join(f"{k}={v}\n" for k, v in values.items())
+    write(path, body, 0o600)
+    path.parent.chmod(0o700)
+
+
+def install_config(workdir: Path, role: str, root: Path, harness: str) -> str:
+    """Copy the seat's harness config into its workdir, rewriting /factory to root.
+    Returns the relative path written (kept out of git by the caller)."""
+    if harness == "opencode":
+        src, rel = HERE / "config" / f"opencode.{role}.jsonc", "opencode.jsonc"
+    else:
+        src, rel = HERE / "config" / f"claude.{role}.settings.json", ".claude/settings.json"
+    if not src.is_file():
+        raise cc.CliError(f"missing {src}")
+    write(workdir / rel, src.read_text().replace("/factory", str(root)))
+    return rel
+
+
+def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
+          harness: str = "opencode") -> list[str]:
+    notes: list[str] = []
+    root.mkdir(parents=True, exist_ok=True)
+    wf, wb, we, fp = root / "ws-foreman", root / "ws-builder", root / "ws-examiner", root / "artifacts" / "fp"
+
+    if fresh:
+        for d in (wb, we, root / "artifacts"):
+            if d.exists():
+                shutil.rmtree(d)
+        notes.append("fresh: removed ws-builder, ws-examiner, artifacts")
+
+    # keys: kept unless fresh/rotate
+    old = read_env_file(wf / ".keys" / "cleanroom.env")
+    if fresh or rotate or not old.get("FP_SALT") or not old.get("WARDEN_KEY"):
+        keys = {"FP_SALT": secrets.token_hex(32), "WARDEN_KEY": secrets.token_hex(32)}
+        notes.append("keys: generated")
+    else:
+        keys = {"FP_SALT": old["FP_SALT"], "WARDEN_KEY": old["WARDEN_KEY"]}
+        notes.append("keys: kept")
+
+    # foreman
+    wf.mkdir(parents=True, exist_ok=True)
+    wf.chmod(0o700)
+    copy_tools(HERE, wf / "factory", None)
+    write(wf / "bin" / "fx", FX, 0o755)
+    write_keys(wf / ".keys" / "cleanroom.env", keys)
+    for d in ("logs", "job", "rulings"):
+        (wf / d).mkdir(exist_ok=True)
+    if not (wf / "rulings" / "RULINGS.md").exists():
+        shutil.copy2(HERE / "templates" / "RULINGS.md", wf / "rulings" / "RULINGS.md")
+    seats = {"Foreman": {"role": "foreman", "workdir": str(wf)},
+             "Builder": {"role": "builder", "workdir": str(wb)},
+             "Examiner": {"role": "examiner", "workdir": str(we)},
+             human: "human"}
+    write(wf / "seats.json", json.dumps(seats, indent=2) + "\n")
+    install_config(wf, "foreman", root, harness)
+    write(wf / "COMMANDS.md", CARDS["foreman"].format(root=root))
+
+    # builder: fresh clone of the submission repo
+    if not (wb / ".git").exists():
+        if wb.exists() and any(wb.iterdir()):
+            raise cc.CliError(f"{wb} exists and is not a git clone; use --fresh")
+        sh("git", "clone", "--quiet", repo, str(wb))
+        notes.append("ws-builder: cloned")
+    else:
+        notes.append("ws-builder: existing clone kept")
+    cfg = install_config(wb, "builder", root, harness)
+    copy_tools(HERE, wb / ".cleanroom", BUILDER_TOOLS)
+    write(wb / ".cleanroom" / "COMMANDS.md", CARDS["builder"].format(root=root))
+    exclude_locally(wb, [cfg, ".cleanroom/"])
+
+    # examiner: private probe repo
+    if not (we / ".git").exists():
+        we.mkdir(parents=True, exist_ok=True)
+        sh("git", "init", "--quiet", str(we))
+        notes.append("ws-examiner: new probe repo")
+    for d in ("probes", "envelope"):
+        (we / d).mkdir(exist_ok=True)
+        keep = we / d / ".gitkeep"
+        keep.touch()
+    copy_tools(HERE, we / "factory", EXAMINER_TOOLS)
+    write(we / "bin" / "fx", FX, 0o755)
+    write_keys(we / ".keys" / "cleanroom.env", {"FP_SALT": keys["FP_SALT"]})
+    cfg = install_config(we, "examiner", root, harness)
+    write(we / "COMMANDS.md", CARDS["examiner"].format(root=root))
+    exclude_locally(we, [".keys/", cfg])
+
+    fp.mkdir(parents=True, exist_ok=True)
+    return notes
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = cc.Parser(prog="setup_workspaces.py", description="Create the per-seat workspaces.")
+    parser.add_argument("--root", type=Path, default=Path("/factory"))
+    parser.add_argument("--repo", required=True, help="submission repo URL or path to clone into ws-builder")
+    parser.add_argument("--human", required=True, help="the human's display name in the room")
+    parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--rotate-keys", action="store_true")
+    parser.add_argument("--harness", choices=["opencode", "claude"], default="opencode")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[\w .@-]{1,64}", args.human):
+        raise cc.CliError("--human must be a plain display name")
+    root = args.root.resolve()
+    try:
+        notes = setup(root, args.repo, args.human, args.fresh, args.rotate_keys, args.harness)
+    except _Failed as exc:
+        cc.summary(f"SETUP FAIL {exc}")
+        return cc.EXIT_FAIL
+    cc.summary(f"SETUP OK root={root} " + "; ".join(notes))
+    print(f"foreman workdir:  {root / 'ws-foreman'}")
+    print(f"builder workdir:  {root / 'ws-builder'}")
+    print(f"examiner workdir: {root / 'ws-examiner'}")
+    print("next: docs/SEATS.md (BAND agent fields), then run selftest.py from each seat")
+    return cc.EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(cc.run_main(main))

@@ -14,7 +14,7 @@ creates `stage-N/` (spec §15, hard prohibition).
 | 2 | Sealed-set integrity | §6, §7, AM-11, AM-12 | `envelope.py` (split, commit, open) | A8 | here |
 | 3 | Serving and clean builds | §7, §9, AM-10, AM-13, AM-15 | `svc.py` (up, reset, down, control listener), `clean_check.sh`, `ratchet.py` | A9, A14 (part) | here (Docker), then your machine |
 | 4 | Barrier audit and hygiene | §7, §9, AM-03, AM-14 | `barrier_audit.py` with a separate transcript adapter, `lint_mandates.py`, `secrets_scan.py` | A3, A10 (synthetic), A12 | here; real transcript on Day 0 |
-| 5 | Seat configuration | §4, §9, §10, §11 | per-seat `opencode.*.jsonc`, Claude Code fallback settings, `setup_workspaces.sh`, key generation, isolation self-tests, seed export | A2, A4, A5, A6, A16 | here (scripts); your machine (BAND) |
+| 5 | Seat configuration | §4, §9, §10, §11 | per-seat `opencode.*.jsonc`, Claude Code fallback settings, `setup_workspaces.py` (per-seat command cards, `bin/fx` key wrapper), `docs/SEATS.md`, key generation, isolation self-tests, seed export | A2, A4, A5, A6, A16 | here (scripts); your machine (BAND) |
 | 6 | Measurement | §7, §8, §10 | `metrics.py`, `mutate.py` (P1) | A13 | here |
 | 7 | Rehearsal and submission kit | §12, §13, §14 | toy requirements for R0, an offline dry run of the full protocol, Day-0 checklist, runbooks, heading-only FACTORY.md and README templates | A1, A11, A15 (checklists) | here; R0 on your machine |
 

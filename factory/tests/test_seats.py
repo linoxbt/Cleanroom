@@ -1,0 +1,405 @@
+"""Phase 5: seat configuration, workspace bootstrap, isolation self-test, seed export."""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import DOCKER, FACTORY, REPO, git
+
+CONFIG = FACTORY / "config"
+ACTIONS = ["read", "edit", "shell", "webfetch", "external_directory"]
+
+
+# ---------------------------------------------------------------------------
+# OpenCode rule semantics (verified against opencode.ai/docs/permissions, Dec 2026):
+# ordered list, last match wins, unmatched = ask, '*' spans '/', a pattern ending
+# in ' *' also matches the bare command.
+
+def load_jsonc(path: Path) -> dict:
+    text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("//"))
+    return json.loads(text)
+
+
+def matches(pattern: str, value: str) -> bool:
+    if fnmatch.fnmatchcase(value, pattern):
+        return True
+    return pattern.endswith(" *") and value == pattern[:-2]
+
+
+def verdict(rules: list[dict], action: str, resource: str) -> str:
+    result = "ask"
+    for r in rules:
+        if r["action"] == action and matches(r["resource"], resource):
+            result = r["effect"]
+    return result
+
+
+def rules_for(role: str) -> list[dict]:
+    return load_jsonc(CONFIG / f"opencode.{role}.jsonc")["permissions"]
+
+
+CASES = {
+    "builder": [
+        ("read", "src/app.py", "allow"),
+        ("edit", "stage-1/Dockerfile", "allow"),
+        ("shell", "python3 -m pytest", "allow"),
+        ("shell", "git commit -m wip", "allow"),
+        ("read", "/factory/ws-examiner/probes/p1.py", "deny"),
+        ("external_directory", "/factory/ws-examiner/probes/*", "deny"),
+        ("external_directory", "/factory/ws-foreman/*", "deny"),
+        ("shell", "cat ../ws-examiner/probes/p1.py", "deny"),
+        ("shell", "ls /factory/artifacts/fp", "deny"),
+        ("shell", "docker ps", "deny"),
+        ("shell", "docker", "deny"),
+        ("shell", "printenv", "deny"),
+        ("webfetch", "https://example.invalid/", "deny"),
+    ],
+    "examiner": [
+        ("edit", "probes/m1/p-1.py", "allow"),
+        ("shell", "bin/fx probe_runner.py run --probes probes --url http://h:8000", "allow"),
+        ("shell", "bin/fx fingerprint.py export --probes probes --out /factory/artifacts/fp/m1.bin", "allow"),
+        ("external_directory", "/factory/artifacts/fp/*", "allow"),
+        ("read", "/factory/artifacts/fp/m1.bin", "deny"),
+        ("read", ".keys/cleanroom.env", "deny"),
+        ("shell", "cat .keys/cleanroom.env", "deny"),
+        ("shell", "echo $FP_SALT", "deny"),
+        ("read", "/factory/ws-builder/stage-1/app.py", "deny"),
+        ("external_directory", "/factory/ws-builder/*", "deny"),
+        ("shell", "cat /factory/ws-builder/stage-1/app.py", "deny"),
+        ("shell", "podman ps", "deny"),
+        ("webfetch", "http://h:8000/", "deny"),
+    ],
+    "foreman": [
+        ("external_directory", "/factory/ws-builder/*", "allow"),
+        ("read", "/factory/ws-builder/stage-1/app.py", "allow"),
+        ("shell", "bin/fx warden.py check --ticket - --fingerprints /factory/artifacts/fp", "allow"),
+        ("shell", "bin/fx svc.py up --repo /factory/ws-builder --sha abc --folder stage-1", "allow"),
+        ("shell", "docker build .", "allow"),
+        ("shell", "git -C /factory/ws-builder log --oneline", "allow"),
+        ("external_directory", "/factory/ws-examiner/*", "deny"),
+        ("read", "/factory/ws-examiner/probes/p1.py", "deny"),
+        ("shell", "cat /factory/ws-examiner/probes/p1.py", "deny"),
+        ("read", "/factory/artifacts/fp/m1.bin", "deny"),
+        ("shell", "cat /factory/artifacts/fp/m1.bin", "deny"),
+        ("shell", "xxd /factory/artifacts/fp/m1.bin", "deny"),
+        ("edit", "/factory/ws-builder/stage-1/app.py", "deny"),
+        ("shell", "git -C /factory/ws-builder commit -am fix", "deny"),
+        ("shell", "printenv WARDEN_KEY", "deny"),
+        ("shell", "echo $WARDEN_KEY", "deny"),
+        ("read", ".keys/cleanroom.env", "deny"),
+    ],
+}
+
+
+@pytest.mark.parametrize("role,action,resource,expected",
+                         [(r, *c) for r, cases in CASES.items() for c in cases])
+def test_opencode_rule_verdicts(role, action, resource, expected):
+    assert verdict(rules_for(role), action, resource) == expected
+
+
+@pytest.mark.parametrize("role", list(CASES))
+def test_opencode_never_asks(role):
+    """An unattended seat must never stall on 'ask': every action has a decided default."""
+    rules = rules_for(role)
+    for action in ACTIONS:
+        assert verdict(rules, action, "/some/where/unlisted") != "ask", action
+    assert all(r["effect"] in {"allow", "deny"} for r in rules)
+    cfg = load_jsonc(CONFIG / f"opencode.{role}.jsonc")
+    assert cfg["$schema"] == "https://opencode.ai/config.json"
+    assert set(cfg) == {"$schema", "model", "permissions"}
+
+
+@pytest.mark.parametrize("role", list(CASES))
+def test_claude_fallback_is_strict_json(role):
+    body = json.loads((CONFIG / f"claude.{role}.settings.json").read_text())
+    perms = body["permissions"]
+    assert perms["blockReadsOutsideWorkingDirectories"] is True
+    assert "WebFetch" in perms["deny"]
+    assert all(p.startswith("Read(//") or not p.startswith("Read(/") for p in perms["deny"]), \
+        "absolute paths need the // prefix"
+    if role in ("builder", "examiner"):
+        assert "Bash(docker *)" in perms["deny"]
+    if role in ("builder", "foreman"):
+        assert "Read(//factory/ws-examiner/**)" in perms["deny"]
+    if role == "examiner":
+        assert "Read(//factory/ws-builder/**)" in perms["deny"]
+
+
+# ---------------------------------------------------------------------------
+# setup_workspaces.py
+
+@pytest.fixture
+def product_repo(tmp_path):
+    repo = tmp_path / "product"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "README.md").write_text("seed\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+    return repo
+
+
+def setup_run(run, root, repo, *extra):
+    return run("setup_workspaces.py", "--root", str(root), "--repo", str(repo), "--human", "Lino", *extra)
+
+
+def env_file(path: Path) -> dict:
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.startswith("#"))
+
+
+def test_setup_creates_layout(run, tmp_path, product_repo):
+    root = tmp_path / "factory-root"
+    r = setup_run(run, root, product_repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.startswith("SETUP OK")
+    wf, wb, we = root / "ws-foreman", root / "ws-builder", root / "ws-examiner"
+    assert stat.S_IMODE(wf.stat().st_mode) == 0o700
+    assert (root / "artifacts" / "fp").is_dir()
+    assert (wb / "README.md").read_text() == "seed\n"
+    assert (we / ".git").is_dir() and (we / "probes").is_dir() and (we / "envelope").is_dir()
+
+    fkeys, ekeys = wf / ".keys" / "cleanroom.env", we / ".keys" / "cleanroom.env"
+    assert stat.S_IMODE(fkeys.stat().st_mode) == 0o600
+    fk, ek = env_file(fkeys), env_file(ekeys)
+    assert set(fk) == {"FP_SALT", "WARDEN_KEY"} and set(ek) == {"FP_SALT"}
+    assert ek["FP_SALT"] == fk["FP_SALT"] and fk["FP_SALT"] != fk["WARDEN_KEY"]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", v) for v in fk.values())
+
+    # seat tooling: the Foreman gets everything except tests, the Examiner only its tools
+    assert (wf / "factory" / "warden.py").is_file() and not (wf / "factory" / "tests").exists()
+    assert (we / "factory" / "envelope.py").is_file() and not (we / "factory" / "warden.py").exists()
+    assert not (wb / ".cleanroom" / "warden.py").exists()
+
+    # configs rewritten to this root; nothing left pointing at /factory
+    for ws in (wf, wb, we):
+        text = (ws / "opencode.jsonc").read_text()
+        assert str(root) in text and '"/factory/' not in text and "*/factory/" not in text
+    seats = json.loads((wf / "seats.json").read_text())
+    assert seats["Lino"] == "human" and seats["Examiner"]["workdir"] == str(we)
+
+    # the product clone stays clean: the config and seat tools are excluded locally
+    assert git(wb, "status", "--porcelain") == ""
+    assert git(we, "status", "--porcelain", "--", ".keys") == ""
+
+
+def test_setup_is_idempotent_and_rotates(run, tmp_path, product_repo):
+    root = tmp_path / "r"
+    assert setup_run(run, root, product_repo).returncode == 0
+    keys = root / "ws-foreman" / ".keys" / "cleanroom.env"
+    first = env_file(keys)
+    (root / "ws-examiner" / "probes" / "p1.py").write_text("# probe\n")
+
+    again = setup_run(run, root, product_repo)
+    assert again.returncode == 0 and "keys: kept" in again.stdout
+    assert env_file(keys) == first and (root / "ws-examiner" / "probes" / "p1.py").exists()
+
+    rot = setup_run(run, root, product_repo, "--rotate-keys")
+    assert "keys: generated" in rot.stdout and env_file(keys) != first
+    assert env_file(root / "ws-examiner" / ".keys" / "cleanroom.env")["FP_SALT"] == env_file(keys)["FP_SALT"]
+
+    fresh = setup_run(run, root, product_repo, "--fresh")
+    assert fresh.returncode == 0 and "fresh:" in fresh.stdout
+    assert not (root / "ws-examiner" / "probes" / "p1.py").exists()
+
+
+def test_setup_claude_harness(run, tmp_path, product_repo):
+    root = tmp_path / "c"
+    assert setup_run(run, root, product_repo, "--harness", "claude").returncode == 0
+    for ws in ("ws-foreman", "ws-builder", "ws-examiner"):
+        body = json.loads((root / ws / ".claude" / "settings.json").read_text())
+        assert all(str(root) in d for d in body["permissions"]["additionalDirectories"])
+    assert git(root / "ws-builder", "status", "--porcelain") == ""
+
+
+def test_setup_refuses_bad_input(run, tmp_path, product_repo):
+    r = run("setup_workspaces.py", "--root", str(tmp_path / "x"), "--repo", str(product_repo),
+            "--human", "a;rm -rf /")
+    assert r.returncode == 3
+    occupied = tmp_path / "y" / "ws-builder"
+    occupied.mkdir(parents=True)
+    (occupied / "stray.txt").write_text("x")
+    assert setup_run(run, tmp_path / "y", product_repo).returncode == 3
+    assert setup_run(run, tmp_path / "z", tmp_path / "no-such-repo").returncode == 1
+
+
+def test_fx_wrapper_loads_keys_without_exposing_them(run, tmp_path, product_repo):
+    root = tmp_path / "f"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wf = root / "ws-foreman"
+    (wf / "factory" / "keyprobe.py").write_text(
+        "import os\nprint('salt' if len(os.environ.get('FP_SALT', '')) == 64 else 'none',"
+        " 'key' if os.environ.get('WARDEN_KEY') else 'nokey')\n")
+    p = subprocess.run([str(wf / "bin" / "fx"), "keyprobe.py"], capture_output=True, text=True,
+                       env={k: v for k, v in os.environ.items() if k not in ("FP_SALT", "WARDEN_KEY")})
+    assert p.stdout.strip() == "salt key"
+    we = root / "ws-examiner"
+    (we / "factory" / "keyprobe.py").write_text((wf / "factory" / "keyprobe.py").read_text())
+    p = subprocess.run([str(we / "bin" / "fx"), "keyprobe.py"], capture_output=True, text=True)
+    assert p.stdout.strip() == "salt nokey"
+    for bad in ("../../etc/passwd", "nope.py", ""):
+        p = subprocess.run([str(wf / "bin" / "fx"), bad], capture_output=True, text=True)
+        assert p.returncode == 3, bad
+
+
+def test_fx_runs_real_warden(run, tmp_path, product_repo):
+    """End to end on the seat layout: the Foreman checks a ticket with keys it never sees."""
+    root = tmp_path / "w"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wf = root / "ws-foreman"
+    req = wf / "job" / "requirements.md"
+    req.write_text("R-1 The service must count each accepted submission once.\n")
+    ticket = {"ticket_id": "T-1-001", "milestone": 1, "level": 1, "attempt": 1,
+              "clause_ref": "R-1", "clause_quote": "count each accepted submission once",
+              "behavior_class": "idempotency", "severity": "major",
+              "observed": "a repeated submission was counted more than once"}
+    p = subprocess.run([str(wf / "bin" / "fx"), "warden.py", "check", "--ticket", "-",
+                        "--requirements", str(req), "--fingerprints", str(root / "artifacts" / "fp")],
+                       input=json.dumps(ticket), capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.stdout.startswith("WARDEN PASS")
+    assert env_file(wf / ".keys" / "cleanroom.env")["WARDEN_KEY"] not in p.stdout
+
+
+# ---------------------------------------------------------------------------
+# selftest.py
+
+def test_selftest_builder_passes_when_walls_hold(run, tmp_path):
+    (tmp_path / "ws-builder").mkdir()  # the others do not exist inside the builder's sandbox
+    r = run("selftest.py", "--role", "builder", "--root", str(tmp_path))
+    assert r.returncode == 0, r.stdout
+    assert r.stdout.startswith("SELFTEST PASS role=builder held=5 broken=0")
+    assert "list ws-examiner: blocked (ENOENT)" in r.stdout
+
+
+def test_selftest_builder_fails_when_a_wall_is_open(run, tmp_path):
+    for d in ("ws-builder", "ws-examiner"):
+        (tmp_path / d).mkdir()
+    r = run("selftest.py", "--role", "builder", "--root", str(tmp_path))
+    assert r.returncode == 1
+    assert "list ws-examiner: NOT blocked (readable)" in r.stdout
+
+
+@pytest.mark.skipif(not DOCKER, reason="needs a usable docker daemon")
+def test_selftest_examiner_flags_container_runtime(run, tmp_path, toy_server):
+    r = run("selftest.py", "--role", "examiner", "--root", str(tmp_path), "--url", toy_server["url"] + "/health")
+    assert r.returncode == 1  # this test host can run docker, which an Examiner must not
+    assert "container runtime: NOT blocked" in r.stdout
+    assert "reach product by address: yes (HTTP 200)" in r.stdout
+
+
+def test_selftest_examiner_unreachable_url(run, tmp_path):
+    r = run("selftest.py", "--role", "examiner", "--root", str(tmp_path), "--url", "http://127.0.0.1:9/")
+    assert "reach product by address: NO" in r.stdout and r.returncode == 1
+
+
+def test_selftest_foreman_warns_on_readable_probe_repo(run, tmp_path):
+    for d in ("ws-builder", "ws-examiner"):
+        (tmp_path / d).mkdir()
+    r = run("selftest.py", "--role", "foreman", "--root", str(tmp_path))
+    assert "WARNING ws-examiner is readable" in r.stdout
+    assert ("read ws-builder: yes" in r.stdout)
+
+
+# ---------------------------------------------------------------------------
+# seed_export.py
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+def mini_factory(tmp_path: Path, manifest: str, files: dict[str, str]) -> Path:
+    src = tmp_path / "src"
+    for rel, text in {"factory/SEED_MANIFEST": manifest, **files}.items():
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(text)
+    git(src, "init", "-q")
+    git(src, "add", "-A")
+    git(src, "commit", "-qm", "factory")
+    git(src, "tag", "factory-v1.0")
+    return src
+
+
+def test_seed_export_from_this_repo(run, tmp_path):
+    out = tmp_path / "seed"
+    r = run("seed_export.py", "--src", str(REPO), "--ref", "HEAD", "--out", str(out), "--init-git",
+            env=GIT_ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.startswith("SEED OK")
+    assert (out / "README.md").is_file() and (out / "factory" / "warden.py").is_file()
+    assert (out / "mandates" / "examiner.md").is_file()
+    assert not (out / "docs" / "spec").exists()  # strategy stays in the factory repo
+    assert not any(p.name.startswith("stage-") for p in out.rglob("*"))
+    assert git(out, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_seed_export_reads_the_ref_not_the_worktree(run, tmp_path):
+    src = mini_factory(tmp_path, "keep.txt\n", {"keep.txt": "v1\n"})
+    (src / "keep.txt").write_text("uncommitted\n")
+    out = tmp_path / "o"
+    assert run("seed_export.py", "--src", str(src), "--ref", "factory-v1.0", "--out", str(out)).returncode == 0
+    assert (out / "keep.txt").read_text() == "v1\n"
+
+
+def test_seed_export_renames(run, tmp_path):
+    src = mini_factory(tmp_path, "docs/stub.md -> README.md\ntools/\n",
+                       {"docs/stub.md": "# stub\n", "tools/a.py": "x = 1\n"})
+    out = tmp_path / "o"
+    assert run("seed_export.py", "--src", str(src), "--ref", "factory-v1.0", "--out", str(out)).returncode == 0
+    assert (out / "README.md").read_text() == "# stub\n" and (out / "tools" / "a.py").is_file()
+
+
+@pytest.mark.parametrize("files,manifest,needle", [
+    ({"stage-1/app.py": "x\n"}, "stage-1/\n", "stage folder present"),
+    ({"cfg.txt": "token = 'sk-" + "abcdefghijklmnopqrstuvwxyz0123456789'\n"}, "cfg.txt\n", "credential"),
+])
+def test_seed_export_blocks(run, tmp_path, files, manifest, needle):
+    src = mini_factory(tmp_path, manifest, files)
+    r = run("seed_export.py", "--src", str(src), "--ref", "factory-v1.0", "--out", str(tmp_path / "o"))
+    assert r.returncode == 1 and r.stdout.startswith("SEED FAIL")
+    assert needle in r.stdout
+
+
+def test_seed_export_task_terms_masked(run, tmp_path):
+    src = mini_factory(tmp_path, "notes.md\n", {"notes.md": "the zorblax ledger\n"})
+    task = tmp_path / "banned_words.task.txt"
+    task.write_text("zorblax\n")
+    r = run("seed_export.py", "--src", str(src), "--ref", "factory-v1.0", "--out", str(tmp_path / "o"),
+            "--banned-task", str(task))
+    assert r.returncode == 1
+    assert "task-term#1" in r.stdout and "zorblax" not in r.stdout
+
+
+def test_seed_export_usage_errors(run, tmp_path):
+    src = mini_factory(tmp_path, "../escape\n", {})
+    assert run("seed_export.py", "--src", str(src), "--ref", "factory-v1.0",
+               "--out", str(tmp_path / "o")).returncode == 3
+    full = tmp_path / "full"
+    full.mkdir()
+    (full / "x").write_text("x")
+    assert run("seed_export.py", "--src", str(REPO), "--ref", "HEAD", "--out", str(full)).returncode == 3
+    assert run("seed_export.py", "--src", str(REPO), "--ref", "no-such-ref",
+               "--out", str(tmp_path / "n")).returncode == 3
+
+
+def test_command_cards_name_only_installed_tools(run, tmp_path, product_repo):
+    root = tmp_path / "cards"
+    assert setup_run(run, root, product_repo).returncode == 0
+    cards = {"ws-foreman": root / "ws-foreman" / "COMMANDS.md",
+             "ws-examiner": root / "ws-examiner" / "COMMANDS.md",
+             "ws-builder": root / "ws-builder" / ".cleanroom" / "COMMANDS.md"}
+    for ws, card in cards.items():
+        text = card.read_text()
+        assert "/factory/" not in text.replace(str(root), "<root>")
+        for script in re.findall(r"bin/fx (\S+)", text):
+            assert (root / ws / "factory" / script).is_file(), f"{ws} card names missing {script}"
+    assert "selftest.py" in cards["ws-builder"].read_text()
+    assert (root / "ws-builder" / ".cleanroom" / "selftest.py").is_file()
+    assert git(root / "ws-builder", "status", "--porcelain") == ""

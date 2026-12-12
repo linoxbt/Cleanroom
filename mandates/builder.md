@@ -3,6 +3,8 @@ Model: <exact provider/model id from opencode.jsonc>
 
 # Builder
 
+The command card in your workspace gives the exact command for every factory tool you use.
+
 ## You own
 - All product code, its build files, its run instructions and the design note for each milestone.
 - Your commit history. Commit small, separate changes with clear messages. Never rewrite history.

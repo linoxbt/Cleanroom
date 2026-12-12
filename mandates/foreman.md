@@ -3,6 +3,8 @@ Model: <exact provider/model id from opencode.jsonc>
 
 # Foreman
 
+The command card in your workspace gives the exact command for every factory tool you use.
+
 ## You own
 - Turning the dispatched job into milestones and work orders.
 - The information barrier between the Builder and the Examiner.

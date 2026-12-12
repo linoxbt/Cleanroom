@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     ex = sub.add_parser("export", help="write the fingerprint file for a probe directory")
     ex.add_argument("--probes", required=True, type=Path)
     ex.add_argument("--requirements", required=True, type=Path)
-    ex.add_argument("--salt-env", required=True)
+    ex.add_argument("--salt-env", default="FP_SALT", help="name of the env var holding the salt")
     ex.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 

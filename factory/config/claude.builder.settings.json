@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "blockReadsOutsideWorkingDirectories": true,
+    "additionalDirectories": [],
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep"
+    ],
+    "deny": [
+      "Read(//factory/ws-examiner/**)",
+      "Edit(//factory/ws-examiner/**)",
+      "Bash(*/factory/ws-examiner*)",
+      "Read(//factory/ws-foreman/**)",
+      "Edit(//factory/ws-foreman/**)",
+      "Bash(*/factory/ws-foreman*)",
+      "Read(//factory/artifacts/**)",
+      "Edit(//factory/artifacts/**)",
+      "Bash(*/factory/artifacts*)",
+      "Bash(docker *)",
+      "Bash(podman *)",
+      "Bash(nerdctl *)",
+      "Bash(skopeo *)",
+      "Bash(kubectl *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "WebFetch",
+      "WebSearch",
+      "Read(**/.keys/**)",
+      "Edit(**/.keys/**)",
+      "Bash(printenv *)",
+      "Bash(env)",
+      "Bash(*.keys*)"
+    ]
+  }
+}

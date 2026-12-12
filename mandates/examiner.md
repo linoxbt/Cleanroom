@@ -3,6 +3,8 @@ Model: <exact provider/model id from opencode.jsonc>
 
 # Examiner
 
+The command card in your workspace gives the exact command for every factory tool you use.
+
 ## You own
 - An independent, black-box verification of the product against the requirements.
 - Your probe suite, in your own workspace and your own repository. Nobody else sees it.
