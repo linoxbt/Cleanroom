@@ -168,21 +168,53 @@ def write_keys(path: Path, values: dict[str, str]) -> None:
     path.parent.chmod(0o700)
 
 
-def install_config(workdir: Path, role: str, root: Path, harness: str) -> str:
+def install_config(workdir: Path, role: str, root: Path, harness: str, opts: dict | None = None) -> str:
     """Copy the seat's harness config into its workdir, rewriting /factory to root.
+
+    opts (all optional): models {role: id}, provider {name: provider block} (OpenCode only),
+    mandates <dir holding foreman.md, builder.md, examiner.md> to attach as instructions.
     Returns the relative path written (kept out of git by the caller)."""
+    opts = opts or {}
     if harness == "opencode":
         src, rel = HERE / "config" / f"opencode.{role}.jsonc", "opencode.jsonc"
     else:
         src, rel = HERE / "config" / f"claude.{role}.settings.json", ".claude/settings.json"
     if not src.is_file():
         raise cc.CliError(f"missing {src}")
-    write(workdir / rel, src.read_text().replace("/factory", str(root)))
+    text = src.read_text().replace("/factory", str(root))
+    header = "".join(l + "\n" for l in text.splitlines() if l.lstrip().startswith("//"))
+    body = json.loads("\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//")))
+    model = (opts.get("models") or {}).get(role)
+    if model:
+        body["model"] = model
+    if harness == "opencode" and opts.get("provider"):
+        body["provider"] = opts["provider"]
+    if opts.get("mandates"):
+        mandate = Path(opts["mandates"]) / f"{role}.md"
+        if not mandate.is_file():
+            raise cc.CliError(f"missing mandate {mandate}")
+        copy = workdir / ".cleanroom" / "MANDATE.md"
+        write(copy, mandate.read_text())
+        if harness == "opencode":
+            body["instructions"] = [str(copy)]
+        else:
+            write(workdir / ".claude" / "CLAUDE.md", mandate.read_text())
+    write(workdir / rel, header + json.dumps(body, indent=2) + "\n")
     return rel
 
 
+def parse_models(spec: str) -> dict[str, str]:
+    out = {}
+    for item in filter(None, (x.strip() for x in spec.split(","))):
+        role, sep, model = item.partition("=")
+        if not sep or role not in ("foreman", "builder", "examiner") or not model.strip():
+            raise cc.CliError(f"--models takes role=provider/model,... (bad item {item!r})")
+        out[role] = model.strip()
+    return out
+
+
 def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
-          harness: str = "opencode") -> list[str]:
+          harness: str = "opencode", opts: dict | None = None) -> list[str]:
     notes: list[str] = []
     root.mkdir(parents=True, exist_ok=True)
     wf, wb, we, fp = root / "ws-foreman", root / "ws-builder", root / "ws-examiner", root / "artifacts" / "fp"
@@ -217,7 +249,7 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
              "Examiner": {"role": "examiner", "workdir": str(we)},
              human: "human"}
     write(wf / "seats.json", json.dumps(seats, indent=2) + "\n")
-    install_config(wf, "foreman", root, harness)
+    install_config(wf, "foreman", root, harness, opts)
     write(wf / "COMMANDS.md", CARDS["foreman"].format(root=root))
 
     # builder: fresh clone of the submission repo
@@ -228,10 +260,10 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
         notes.append("ws-builder: cloned")
     else:
         notes.append("ws-builder: existing clone kept")
-    cfg = install_config(wb, "builder", root, harness)
+    cfg = install_config(wb, "builder", root, harness, opts)
     copy_tools(HERE, wb / ".cleanroom", BUILDER_TOOLS)
     write(wb / ".cleanroom" / "COMMANDS.md", CARDS["builder"].format(root=root))
-    exclude_locally(wb, [cfg, ".cleanroom/"])
+    exclude_locally(wb, [cfg, ".cleanroom/", ".claude/"])
 
     # examiner: private probe repo
     if not (we / ".git").exists():
@@ -245,9 +277,9 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
     copy_tools(HERE, we / "factory", EXAMINER_TOOLS)
     write(we / "bin" / "fx", FX, 0o755)
     write_keys(we / ".keys" / "cleanroom.env", {"FP_SALT": keys["FP_SALT"]})
-    cfg = install_config(we, "examiner", root, harness)
+    cfg = install_config(we, "examiner", root, harness, opts)
     write(we / "COMMANDS.md", CARDS["examiner"].format(root=root))
-    exclude_locally(we, [".keys/", cfg])
+    exclude_locally(we, [".keys/", ".cleanroom/", ".claude/", cfg])
 
     fp.mkdir(parents=True, exist_ok=True)
     return notes
@@ -261,12 +293,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--rotate-keys", action="store_true")
     parser.add_argument("--harness", choices=["opencode", "claude"], default="opencode")
+    parser.add_argument("--models", default="", help="foreman=prov/model,builder=...,examiner=...")
+    parser.add_argument("--provider-config", type=Path, help="JSON: OpenCode provider block(s) to merge in")
+    parser.add_argument("--attach-mandates", type=Path, metavar="DIR",
+                        help="attach DIR/<role>.md as each seat's instructions (BAND does this itself)")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[\w .@-]{1,64}", args.human):
         raise cc.CliError("--human must be a plain display name")
     root = args.root.resolve()
     try:
-        notes = setup(root, args.repo, args.human, args.fresh, args.rotate_keys, args.harness)
+        opts = {"models": parse_models(args.models),
+                "provider": cc.load_json_file(args.provider_config) if args.provider_config else None,
+                "mandates": args.attach_mandates}
+        notes = setup(root, args.repo, args.human, args.fresh, args.rotate_keys, args.harness, opts)
     except _Failed as exc:
         cc.summary(f"SETUP FAIL {exc}")
         return cc.EXIT_FAIL

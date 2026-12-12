@@ -52,22 +52,52 @@ and line 2 of the mandate. `lint_mandates.py` without `--allow-placeholder` fail
 
 ### OpenCode rules (`factory/config/opencode.<role>.jsonc`)
 
-Syntax checked against opencode.ai/docs/permissions in Dec 2026:
+All seat configs are generated from one ordered rule list in `factory/config/gen_configs.py`.
+Edit the rules there, run `python3 factory/config/gen_configs.py`, and never hand-edit the output.
+CI runs `gen_configs.py --check` so a stale file fails the build.
 
-- `permissions` is an ordered array of `{action, resource, effect}` rules, and the last matching rule wins.
-- An unmatched call becomes `ask`. **An `ask` stalls an unattended seat**, so every file opens
-  with explicit `allow` rules for read, edit and shell, and the denies follow them.
-- `*` matches across `/`, and a shell pattern ending in ` *` also matches the bare command.
-- `factory/tests/test_seats.py` replays these semantics over 43 cases across the three seats.
+Verified against an installed OpenCode 1.19.6 (npm `opencode-ai`) in Dec 2026:
 
-If the installed OpenCode is older and only accepts the V1 `permission` map, the self-tests
-still prove the filesystem wall. Translate the rules and re-run `test_seats.py` against a copy.
+- **That release is "OpenCode V1": it rejects the V2 `permissions` array** with
+  "V2 permissions are not supported by OpenCode V1". The V1 files (`opencode.<role>.jsonc`, a
+  `permission` map of `tool → action` or `tool → {pattern → action}`) are the ones
+  `setup_workspaces.py` installs. The V2 files (`opencode2.<role>.jsonc`) carry the same rules
+  for `opencode2`; run `opencode debug config` in a seat to see which format your install accepts.
+- **The last matching rule wins**, checked live: `{"*": "allow", "docker *": "deny"}` denies
+  `docker ps`; the reverse order allows it. `*` matches spaces and `/`.
+- An unmatched call becomes `ask`. **An `ask` stalls an unattended seat**, so every seat starts
+  with explicit `allow` rules and the denies follow. `question` and `doom_loop` are denied for
+  the same reason (V1 asks when a call repeats).
+- `external_directory` also fences shell commands: a Foreman `cd` outside the factory root was
+  refused by it in the rehearsal, and a `ls` of `ws-examiner` was refused by the shell wall.
+- `skill` is denied. OpenCode otherwise offers every skill in the user's `~/.claude` and
+  external skill folders (19 of them on the test machine), plus a built-in one for editing
+  OpenCode's own config. On a seat's machine, also set `OPENCODE_DISABLE_CLAUDE_CODE=1` and
+  `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` if BAND lets you set seat environment variables.
+- **OpenCode takes its project directory from `$PWD`, not from the process's working
+  directory.** A launcher that changes directory without updating `PWD` loads *no* seat config:
+  the default model and no permission rules. `opencode debug config` does not show this (it
+  resolved the right config even when `opencode run` did not). Check what BAND does by asking
+  each seat to run `pwd` and `opencode debug config | head -5` as its first tool call, and
+  check that the activity feed shows the seat's model.
+- `factory/tests/test_seats.py` replays the semantics over both formats for all three seats.
 
-| Seat | Denied (beyond the defaults: no web fetch, no directories outside the workdir) |
+| Seat | Denied (beyond the defaults: no web fetch or search, no directories outside the workdir, no skills, no questions to the user) |
 |---|---|
 | Builder | ws-examiner, ws-foreman and artifacts (read, edit, shell); container and remote-shell tools; anything touching `.keys` or printing the environment |
 | Examiner | ws-builder, ws-foreman; container tools; reading `artifacts/fp` back (it only writes there); `.keys`; environment printing |
 | Foreman | ws-examiner; reading `artifacts/` directly (`cat`, `xxd`, `od`, `hexdump` too); editing ws-builder; `git -C ws-builder commit/push/reset`; `.keys`; environment printing |
+
+### Installing the configs
+
+`setup_workspaces.py` installs each seat's file as `opencode.jsonc` in its workdir and rewrites
+`/factory` to `--root`. Three options fill in what BAND would otherwise hold:
+
+| Option | Effect |
+|---|---|
+| `--models foreman=P/M,builder=P/M,examiner=P/M` | sets `"model"` per seat (must match the BAND field and mandate line 2) |
+| `--provider-config FILE.json` | merges a custom OpenCode `provider` block (for an OpenAI-compatible endpoint) |
+| `--attach-mandates mandates` | copies `<role>.md` into `.cleanroom/MANDATE.md` and lists it under `instructions`. BAND attaches mandates itself; use this only without BAND (`rehearsal/room.py`) |
 
 ### Claude Code fallback (`factory/config/claude.<role>.settings.json`)
 

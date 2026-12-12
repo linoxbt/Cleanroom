@@ -16,4 +16,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install pytest jsonschema
+      - run: python factory/config/gen_configs.py --check
       - run: python -m pytest

@@ -475,5 +475,18 @@ words, endpoints, fields, codes, languages or framework names.
 | examiner.md | Reset through the reset address; counts per milestone first; new re-check duty | AM-10, AM-13 |
 | all three | New line under the heading: "The command card in your workspace gives the exact command for every factory tool you use." (the cards are written by `setup_workspaces.py`; mandates stay free of script names and paths) | Phase 5 |
 
+
+## Rehearsal findings (BAND-less run, Dec 12)
+
+Found by running the toy rehearsal through `rehearsal/room.py` with real models. These are
+changes to configs and tools, not to the mandates.
+
+| Finding | Change |
+|---|---|
+| The installed OpenCode (1.19.6, "V1") rejects the V2 `permissions` array | Seat configs are generated in both formats by `factory/config/gen_configs.py`; V1 is installed by default; CI checks they are current |
+| OpenCode offers every skill in `~/.claude` and external skill folders to a seat | `skill` denied in every seat config; `OPENCODE_DISABLE_CLAUDE_CODE` and `OPENCODE_DISABLE_EXTERNAL_SKILLS` set for seats |
+| OpenCode takes its project directory from `$PWD`; a stale `PWD` loads no seat config (default model, no rules) | `room.py` sets `PWD` and `--dir` and refuses to start unless each seat streams from its own model in its own directory; DAY0 adds the same check for BAND seats |
+| The hub must send separate messages to two seats in one turn | `room.py` splits a reply at each line that starts with an @mention (BAND seats can post several messages) |
+
 Run `factory/lint_mandates.py` against both banned lists after any edit (AM-09).
 The `Model:` lines stay as placeholders until models are chosen on Day 0.

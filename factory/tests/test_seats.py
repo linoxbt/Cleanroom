@@ -19,9 +19,9 @@ ACTIONS = ["read", "edit", "shell", "webfetch", "external_directory"]
 
 
 # ---------------------------------------------------------------------------
-# OpenCode rule semantics (verified against opencode.ai/docs/permissions, Dec 2026):
-# ordered list, last match wins, unmatched = ask, '*' spans '/', a pattern ending
-# in ' *' also matches the bare command.
+# OpenCode rule semantics, observed with opencode 1.19.6 (V1) on 2026-12-12 and documented
+# for V2: last match wins, unmatched = ask, '*' spans '/' and spaces, a pattern ending in
+# ' *' also matches the bare command. V1 "bash" is V2 "shell".
 
 def load_jsonc(path: Path) -> dict:
     text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("//"))
@@ -42,8 +42,18 @@ def verdict(rules: list[dict], action: str, resource: str) -> str:
     return result
 
 
-def rules_for(role: str) -> list[dict]:
-    return load_jsonc(CONFIG / f"opencode.{role}.jsonc")["permissions"]
+def rules_for(role: str, fmt: str = "v1") -> list[dict]:
+    if fmt == "v2":
+        return load_jsonc(CONFIG / f"opencode2.{role}.jsonc")["permissions"]
+    out = []
+    for tool, rule in load_jsonc(CONFIG / f"opencode.{role}.jsonc")["permission"].items():
+        action = "shell" if tool == "bash" else tool
+        items = rule.items() if isinstance(rule, dict) else [("*", rule)]
+        out += [{"action": action, "resource": pat, "effect": eff} for pat, eff in items]
+    return out
+
+
+FORMATS = ["v1", "v2"]
 
 
 CASES = {
@@ -99,22 +109,42 @@ CASES = {
 }
 
 
+@pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("role,action,resource,expected",
                          [(r, *c) for r, cases in CASES.items() for c in cases])
-def test_opencode_rule_verdicts(role, action, resource, expected):
-    assert verdict(rules_for(role), action, resource) == expected
+def test_opencode_rule_verdicts(fmt, role, action, resource, expected):
+    assert verdict(rules_for(role, fmt), action, resource) == expected
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("role", list(CASES))
+def test_opencode_never_asks(fmt, role):
+    """An unattended seat must never stall on 'ask': every action has a decided default."""
+    rules = rules_for(role, fmt)
+    actions = ACTIONS + (["glob", "grep", "list", "question", "doom_loop"] if fmt == "v1" else [])
+    for action in actions:
+        assert verdict(rules, action, "/some/where/unlisted") != "ask", action
+    assert all(r["effect"] in {"allow", "deny"} for r in rules)
+    name = f"opencode.{role}.jsonc" if fmt == "v1" else f"opencode2.{role}.jsonc"
+    cfg = load_jsonc(CONFIG / name)
+    assert cfg["$schema"] == "https://opencode.ai/config.json"
+    assert set(cfg) == {"$schema", "model", "permission" if fmt == "v1" else "permissions"}
+    if fmt == "v1":
+        assert verdict(rules, "question", "*") == "deny" and verdict(rules, "doom_loop", "*") == "deny"
 
 
 @pytest.mark.parametrize("role", list(CASES))
-def test_opencode_never_asks(role):
-    """An unattended seat must never stall on 'ask': every action has a decided default."""
-    rules = rules_for(role)
-    for action in ACTIONS:
-        assert verdict(rules, action, "/some/where/unlisted") != "ask", action
-    assert all(r["effect"] in {"allow", "deny"} for r in rules)
-    cfg = load_jsonc(CONFIG / f"opencode.{role}.jsonc")
-    assert cfg["$schema"] == "https://opencode.ai/config.json"
-    assert set(cfg) == {"$schema", "model", "permissions"}
+def test_v1_walls_cover_every_path_tool(role):
+    rules = rules_for(role, "v1")
+    walled = {"builder": "/factory/ws-examiner/x", "examiner": "/factory/ws-builder/x",
+              "foreman": "/factory/ws-examiner/x"}[role]
+    for tool in ("read", "glob", "grep", "list"):
+        assert verdict(rules, tool, walled) == "deny", tool
+
+
+def test_generated_configs_are_current():
+    p = subprocess.run(["python3", str(CONFIG / "gen_configs.py"), "--check"], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout
 
 
 @pytest.mark.parametrize("role", list(CASES))
@@ -403,3 +433,24 @@ def test_command_cards_name_only_installed_tools(run, tmp_path, product_repo):
     assert "selftest.py" in cards["ws-builder"].read_text()
     assert (root / "ws-builder" / ".cleanroom" / "selftest.py").is_file()
     assert git(root / "ws-builder", "status", "--porcelain") == ""
+
+
+def test_setup_models_provider_and_mandates(run, tmp_path, product_repo):
+    provider = tmp_path / "provider.json"
+    provider.write_text(json.dumps({"acme": {"npm": "@ai-sdk/openai-compatible",
+                                             "options": {"baseURL": "https://llm.example.invalid/v1"},
+                                             "models": {"small-1": {}}}}))
+    root = tmp_path / "m"
+    r = setup_run(run, root, product_repo, "--models", "foreman=acme/small-1,builder=acme/small-1,examiner=acme/small-1",
+                  "--provider-config", str(provider), "--attach-mandates", str(REPO / "mandates"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    for ws, role in (("ws-foreman", "foreman"), ("ws-builder", "builder"), ("ws-examiner", "examiner")):
+        cfg = load_jsonc(root / ws / "opencode.jsonc")
+        assert cfg["model"] == "acme/small-1" and "acme" in cfg["provider"]
+        assert cfg["instructions"] == [str(root / ws / ".cleanroom" / "MANDATE.md")]
+        assert (root / ws / ".cleanroom" / "MANDATE.md").read_text() == (REPO / "mandates" / f"{role}.md").read_text()
+        assert cfg["permission"]["bash"]["*"] == "allow"
+        assert (root / ws / "opencode.jsonc").read_text().startswith("// Cleanroom seat config")
+    assert git(root / "ws-builder", "status", "--porcelain") == ""
+    assert git(root / "ws-examiner", "status", "--porcelain", "--", ".cleanroom") == ""
+    assert setup_run(run, tmp_path / "bad", product_repo, "--models", "cook=acme/x").returncode == 3

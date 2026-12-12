@@ -29,6 +29,9 @@ Everything below runs on the build machine. Commands assume this factory repo is
 - [ ] Throwaway submission repo for R0 (any empty repo; `seed_export.py` from `HEAD` is fine for a rehearsal).
 - [ ] `python3 factory/setup_workspaces.py --root /factory --repo <r0 repo> --human "<your BAND name>" --fresh`
 - [ ] Three owned agents created in BAND (`docs/SEATS.md` §2), each with its mandate attached and "Runtime check passed".
+- [ ] **Each seat really loaded its own config** (OpenCode reads `$PWD`; a launcher that gets it wrong loads no rules at all). First tool call from each seat: `pwd && opencode debug config | head -5`. The directory must be the seat's workspace and the model the one you chose. Then check the activity feed shows that model on the seat's first reply.
+- [ ] `opencode debug config` in each workspace shows a `permission` block, not `permissions` (OpenCode V1 rejects the V2 array). If your OpenCode is V2, install `factory/config/opencode2.<role>.jsonc` instead.
+- [ ] If BAND lets you set seat environment variables, set `OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` (the configs already deny the `skill` tool).
 - [ ] Sandboxes: the Builder mounts only `ws-builder`; the Examiner mounts only `ws-examiner` and `artifacts/fp`, with no container socket; the Foreman runs on the host.
 - [ ] New room with all three agents. Run the wall proofs in `docs/SEATS.md` §4 as tool calls from each seat (A4, A5, A6, A14).
 - [ ] Examiner: `bin/fx browser_check.py --expect-offline` → `BROWSER PASS ... offline=yes` (A15). If it reports UNAVAILABLE, record the fallback line in `factory/READY.md`.
@@ -41,6 +44,10 @@ Everything below runs on the build machine. Commands assume this factory repo is
 - [ ] `python3 factory/metrics.py --transcript room-day0.json --seats /factory/ws-foreman/seats.json`: check that timestamps were read (`time=` is not `unknown`).
 
 ## 5. R0 rehearsal (A11)
+
+Optional first pass without BAND: `rehearsal/room.py` runs the same three seats in OpenCode
+and routes @mentions itself (see `rehearsal/README.md`). It tests the mandates, configs and
+protocol. It does not test BAND, its export format, its prompts or the sandboxes.
 
 Follow `docs/RUNBOOK.md` R0 with `rehearsal/dispatch.md`.
 
