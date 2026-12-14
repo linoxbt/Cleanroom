@@ -24,7 +24,7 @@ TASK = """# Orchard: a small fruit-tracking service
 
 
 def draft(tmp_path, task=TASK, **kw):
-    vocab = tt.seed_vocabulary(REPO, "HEAD")
+    vocab, _ = tt.seed_vocabulary(REPO, "HEAD")
     return tt.candidates(task, vocab, kw.get("min_len", 4), kw.get("min_count", 2))
 
 
@@ -62,6 +62,8 @@ def test_cli_writes_only_where_git_ignores(run, tmp_path):
     assert p.returncode == 0 and p.stdout.startswith("TERMS WRITTEN")
     assert "crate_id" not in p.stdout  # terms are counted, never printed
     assert "crate_id" in out.read_text()
+    # this test file is in the seed, so its words come out commented, for a human to decide
+    assert "# crate_id    <- also in a factory test file" in out.read_text()
 
 
 def test_task_terms_file_is_gitignored():
