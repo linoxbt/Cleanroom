@@ -41,6 +41,14 @@ def test_generic_and_structural_words_are_never_proposed(tmp_path):
     assert not any(t.startswith("R-") for t in code)  # requirement ids are structure
 
 
+def test_quoted_punctuation_is_not_a_term(tmp_path):
+    task = TASK + "\n- R-5 Sort by weight`, then` by row; the reply reads \"(see `crate_id`.)\".\n"
+    code, _ = draft(tmp_path, task)
+    assert all(t[0].isalnum() or t[0] in "/_" for t in code), code
+    assert not any(t.startswith(",") or "then" == t.lower() for t in code)
+    assert "crate_id" in code
+
+
 def test_draft_keeps_lint_and_seed_green_by_construction(tmp_path):
     code, plain = draft(tmp_path)
     terms_file = tmp_path / "banned_words.task.txt"
@@ -64,6 +72,31 @@ def test_cli_writes_only_where_git_ignores(run, tmp_path):
     assert "crate_id" in out.read_text()
     # this test file is in the seed, so its words come out commented, for a human to decide
     assert "# crate_id    <- also in a factory test file" in out.read_text()
+
+
+def test_vocabulary_terms_are_added_and_active(run, tmp_path):
+    task = tmp_path / "task.md"
+    task.write_text(TASK)
+    vocab = tmp_path / "vocabulary.json"
+    vocab.write_text('["crate_id", "/orchard/rows", "zz_official_only"]')
+    out = REPO / "factory" / "banned_words.task.txt"
+    saved = out.read_text() if out.exists() else None
+    try:
+        r = run("task_terms.py", "--task", str(task), "--vocabulary", str(vocab), "--out", str(out))
+        assert r.returncode == 0 and "official=3" in r.stdout, r.stdout
+        text = out.read_text()
+        official = text.split("organizers' own list")[1].splitlines()[1:]
+        assert "zz_official_only" in official and "re:/orchard/rows" in official
+        assert "crate_id" not in official          # already drafted above, listed once
+        assert not any(line.startswith("#") for line in official if line)
+        assert "zz_official_only" not in r.stdout   # terms are never printed
+        vocab.write_text('{"not": "a list"}')
+        assert run("task_terms.py", "--task", str(task), "--vocabulary", str(vocab), "--out", str(out)).returncode == 3
+    finally:
+        if saved is None:
+            out.unlink(missing_ok=True)
+        else:
+            out.write_text(saved)
 
 
 def test_task_terms_file_is_gitignored():
@@ -115,3 +148,34 @@ def test_dispatch_cli(run, tmp_path):
     assert run("make_dispatch.py", *base, "--out", str(REPO / "docs" / "d.md")).returncode == 3
     assert run("make_dispatch.py", *base, "--out", str(out), "--ratio", "1.5").returncode == 3
     assert run("make_dispatch.py", *base[:-2], "--milestones", "2,1", "--out", str(out)).returncode == 3
+
+
+def test_staged_dispatch_names_files_never_pastes_them(run, tmp_path):
+    spec = tmp_path / "spec"
+    spec.mkdir()
+    for n in (1, 2):
+        (spec / f"stage-{n}.md").write_text(f"# Stage {n}\nSECRET-REQUIREMENT-TEXT-{n}\n")
+    notes = tmp_path / "notes.md"
+    notes.write_text("- Run one check at a time.\n")
+    out = tmp_path / "dispatch.md"
+    base = ["--spec-dir", str(spec), "--track", "orchard", "--repo", "/factory/ws-builder",
+            "--event", "E", "--url", "https://x.org/kit", "--milestones", "1,2", "--out", str(out)]
+    p = run("make_dispatch.py", *base, "--notes", str(notes))
+    assert p.returncode == 0 and p.stdout.startswith("DISPATCH OK staged milestones=1,2"), p.stdout
+    text = out.read_text()
+    assert text.startswith("@Foreman JOB") and "Track: orchard" in text
+    assert "SECRET-REQUIREMENT-TEXT" not in text            # named, not pasted
+    import hashlib
+    sha = hashlib.sha256((spec / "stage-2.md").read_bytes()).hexdigest()
+    assert f"- Milestone 2: {spec / 'stage-2.md'} (sha256 {sha})" in text
+    assert "Result repository: /factory/ws-builder" in text and "stage-1/ ... stage-2/" in text
+    assert "Further instructions\n- Run one check at a time." in text
+    assert "Public clarifications published by the organizers before this dispatch: none." in text
+    # missing file, missing track, relative repo, and mixing modes are usage errors
+    assert run("make_dispatch.py", *base[:-4], "--milestones", "1,3", "--out", str(out)).returncode == 3
+    assert run("make_dispatch.py", *[a for a in base if a not in ("--track", "orchard")]).returncode == 3
+    bad_repo = [("relative/repo" if a == "/factory/ws-builder" else a) for a in base]
+    assert run("make_dispatch.py", *bad_repo).returncode == 3
+    task = tmp_path / "task.md"
+    task.write_text(TASK)
+    assert run("make_dispatch.py", "--task", str(task), "--track", "x", *base[4:]).returncode == 3

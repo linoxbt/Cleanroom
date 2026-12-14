@@ -58,6 +58,11 @@
       "effect": "deny"
     },
     {
+      "action": "external_directory",
+      "resource": "/factory/kit/challenges/*",
+      "effect": "allow"
+    },
+    {
       "action": "read",
       "resource": "/factory/ws-builder/*",
       "effect": "deny"
@@ -95,6 +100,26 @@
     {
       "action": "shell",
       "resource": "*../ws-foreman*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "/factory/artifacts/checks/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/artifacts/checks/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*/factory/artifacts/checks*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*../artifacts/checks*",
       "effect": "deny"
     },
     {

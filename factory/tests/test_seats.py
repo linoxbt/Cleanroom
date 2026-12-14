@@ -317,6 +317,16 @@ def test_selftest_builder_fails_when_a_wall_is_open(run, tmp_path):
     assert "list ws-examiner: NOT blocked (readable)" in r.stdout
 
 
+def test_selftest_host_mode_turns_os_reach_into_warnings(run, tmp_path):
+    for d in ("ws-builder", "ws-examiner"):
+        (tmp_path / d).mkdir()
+    r = run("selftest.py", "--role", "builder", "--root", str(tmp_path), "--host")
+    assert r.returncode == 0, r.stdout
+    assert r.stdout.startswith("SELFTEST PASS role=builder") and "warnings=1" in r.stdout.splitlines()[0]
+    assert "WARNING list ws-examiner: not blocked at the OS level" in r.stdout
+    assert "tool rules and the audit hold this wall" in r.stdout
+
+
 @pytest.mark.skipif(not DOCKER, reason="needs a usable docker daemon")
 def test_selftest_examiner_flags_container_runtime(run, tmp_path, toy_server):
     r = run("selftest.py", "--role", "examiner", "--root", str(tmp_path), "--url", toy_server["url"] + "/health")
@@ -454,3 +464,34 @@ def test_setup_models_provider_and_mandates(run, tmp_path, product_repo):
     assert git(root / "ws-builder", "status", "--porcelain") == ""
     assert git(root / "ws-examiner", "status", "--porcelain", "--", ".cleanroom") == ""
     assert setup_run(run, tmp_path / "bad", product_repo, "--models", "cook=acme/x").returncode == 3
+
+
+def test_setup_with_the_event_kit(run, tmp_path, product_repo):
+    kit = tmp_path / "kit-src"
+    (kit / "harness").mkdir(parents=True)
+    (kit / "harness" / "__main__.py").write_text("")
+    (kit / "challenges" / "demo" / "spec").mkdir(parents=True)
+    (kit / "challenges" / "demo" / "spec" / "stage-1.md").write_text("# s1\n")
+    for junk in (".git", ".venv", "runs"):
+        (kit / junk).mkdir()
+    root = tmp_path / "factory-root"
+    assert setup_run(run, root, product_repo, "--kit", str(kit)).returncode == 3   # needs --track
+    r = setup_run(run, root, product_repo, "--kit", str(tmp_path), "--track", "demo")
+    assert r.returncode == 3 and "harness/ folder" in r.stdout
+    r = setup_run(run, root, product_repo, "--kit", str(kit), "--track", "demo",
+                  "--kit-python", "/opt/kit-venv/bin/python")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (root / "kit" / "challenges" / "demo" / "spec" / "stage-1.md").is_file()
+    assert not any((root / "kit" / junk).exists() for junk in (".git", ".venv", "runs"))
+    assert (root / "artifacts" / "checks").is_dir()
+    we = root / "ws-examiner"
+    env = env_file(we / ".cleanroom" / "env")
+    assert env["CLEANROOM_KIT"] == str(root / "kit") and env["CLEANROOM_TRACK"] == "demo"
+    assert env["CLEANROOM_RESULT_REPO"] == str(root / "ws-builder")
+    assert env["CLEANROOM_CHECKS_DIR"] == str(root / "artifacts" / "checks")
+    assert env["CLEANROOM_KIT_PYTHON"] == "/opt/kit-venv/bin/python"
+    assert (we / "factory" / "stage_check.py").is_file()
+    assert "bin/fx stage_check.py --stage N" in (we / "COMMANDS.md").read_text()
+    # fx loads the non-secret config: the stage-check script sees it without flags
+    p = subprocess.run([str(we / "bin" / "fx"), "stage_check.py", "--stage", "1"], capture_output=True, text=True)
+    assert "not configured" not in p.stdout

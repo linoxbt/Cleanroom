@@ -3,7 +3,8 @@
     "defaultMode": "acceptEdits",
     "blockReadsOutsideWorkingDirectories": true,
     "additionalDirectories": [
-      "/factory/artifacts/fp"
+      "/factory/artifacts/fp",
+      "/factory/kit/challenges"
     ],
     "allow": [
       "Bash",
@@ -20,6 +21,9 @@
       "Read(//factory/ws-foreman/**)",
       "Edit(//factory/ws-foreman/**)",
       "Bash(*/factory/ws-foreman*)",
+      "Read(//factory/artifacts/checks/**)",
+      "Edit(//factory/artifacts/checks/**)",
+      "Bash(*/factory/artifacts/checks*)",
       "Bash(docker *)",
       "Bash(podman *)",
       "Bash(nerdctl *)",

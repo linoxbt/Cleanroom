@@ -15,6 +15,8 @@ MIT = "MIT License\n\nCopyright (c) 2026 Mirror Labs\n\nPermission is hereby gra
 def mandate(role: str) -> str:
     text = (REPO / "mandates" / f"{role}.md").read_text().splitlines(keepends=True)
     text[1] = "Model: provider/small-model-1\n"
+    text[2] = "Provider: an API host\n"
+    text[3] = "Effort: default\n"
     return "".join(text)
 
 
@@ -24,7 +26,7 @@ def package(tmp_path):
     files = {
         "README.md": "# Cleanroom\n\nWritten by humans.\n",
         "FACTORY.md": "# FACTORY.md\n\n## 1. What Cleanroom is\n\nWritten.\n",
-        "LICENSE": MIT, "room.json": '{"events": []}\n',
+        "LICENSE": MIT, "room.json": '{"events": []}\n', "usage.json": '{"models": {}}\n',
         "design/DESIGN-1.md": "# DESIGN-1\n", "rulings/RULINGS.md": "# RULINGS\n",
         "reports/audit.txt": "AUDIT PASS messages_scanned=10 leaks=0 violations=0\n",
         "reports/clean_check.txt": "CLEAN_CHECK PASS folder=stage-1\n",

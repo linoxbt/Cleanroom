@@ -108,6 +108,26 @@
       "effect": "deny"
     },
     {
+      "action": "read",
+      "resource": "/factory/kit/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/kit/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*/factory/kit*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*../kit*",
+      "effect": "deny"
+    },
+    {
       "action": "shell",
       "resource": "docker *",
       "effect": "deny"

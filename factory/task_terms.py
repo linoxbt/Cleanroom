@@ -20,6 +20,7 @@ Exit codes: 0 written, 3 usage or I/O error (including a path git would not igno
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -59,6 +60,7 @@ would write written wrong yes yet you your
 """.split())
 
 _BACKTICK = re.compile(r"`([^`\n]{2,60})`")
+_EDGE_PUNCT = ",.;:!?()[]{}<>'\"“”‘’"
 _QUOTED = re.compile(r"[\"“]([A-Za-z][\w .:/-]{1,40})[\"”]")
 _CODE_LIKE = [
     re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b"),                 # snake_case
@@ -110,7 +112,10 @@ def candidates(task: str, vocab: set[str], min_len: int, min_count: int) -> tupl
     code: Counter = Counter()
     for rx in (_BACKTICK, _QUOTED):
         for m in rx.finditer(task):
-            code[m.group(1).strip()] += 1
+            # `, then` or `(a)` is punctuation around words, not a name: keep the words
+            t = m.group(1).strip().strip(_EDGE_PUNCT).strip()
+            if t and (t[0].isalnum() or t[0] in "/_") and re.search(r"[A-Za-z]", t):
+                code[t] += 1
     for rx in _CODE_LIKE:
         for m in rx.finditer(task):
             code[m.group(0)] += 1
@@ -166,7 +171,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ref", default="HEAD", help="factory ref whose seed files define generic vocabulary")
     ap.add_argument("--min-len", type=int, default=4)
     ap.add_argument("--min-count", type=int, default=2, help="how often a plain word must recur to be proposed")
+    ap.add_argument("--vocabulary", type=Path, action="append", default=[],
+                    help="an organizer's term list (a JSON array of strings); every term is added, unfiltered")
     args = ap.parse_args(argv)
+    official: list[str] = []
+    for vf in args.vocabulary:
+        try:
+            terms = json.loads(cc.read_text(vf))
+        except ValueError as exc:
+            raise cc.CliError(f"{vf} is not JSON: {exc}") from exc
+        if not isinstance(terms, list) or not all(isinstance(t, str) and t.strip() for t in terms):
+            raise cc.CliError(f"{vf} must be a JSON array of non-empty strings")
+        official += [t.strip() for t in terms]
 
     task = cc.read_text(args.task)
     if not task.strip():
@@ -188,9 +204,16 @@ def main(argv: list[str] | None = None) -> int:
     lines += [entry(t) for t in code_terms]
     lines += ["", f"# --- names, and words the task repeats ({args.min_count}+ times), that the factory never uses"]
     lines += [entry(t) for t in plain]
+    if official:
+        drafted = {t.lower() for t in code_terms + plain}
+        extra = sorted({t for t in official if t.lower() not in drafted}, key=str.lower)
+        lines += ["", "# --- the organizers' own list (authoritative: they audit against it); never delete these"]
+        # never commented out: if one collides with a factory file, seed_export must say so
+        lines += [t if re.fullmatch(r"[\w .-]+", t) else "re:" + re.escape(t) for t in extra]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n".join(lines) + "\n")
-    cc.summary(f"TERMS WRITTEN code_like={len(code_terms)} repeated={len(plain)} in_tests={len(in_tests)} "
+    cc.summary(f"TERMS WRITTEN code_like={len(code_terms)} repeated={len(plain)} official={len(official)} "
+               f"in_tests={len(in_tests)} "
                f"out={args.out} (draft: review it)")
     return cc.EXIT_OK
 

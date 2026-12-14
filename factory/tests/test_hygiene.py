@@ -73,6 +73,16 @@ def test_header_lines_are_not_scanned(run, tmp_path):
     assert lint(run, m).returncode == 0
 
 
+def test_provider_and_effort_lines(run, tmp_path):
+    m = tmp_path / "seat.md"
+    m.write_text("Harness: OpenCode\nModel: a/b\nProvider: <who>\nEffort: high\nClean body.\n")
+    r = lint(run, m)
+    assert r.returncode == 1 and f"{m}:3: provider is still a placeholder" in r.stdout
+    assert lint(run, m, extra=["--allow-placeholder"]).returncode == 0
+    m.write_text("Harness: OpenCode\nModel: a/b\nProvider: Flask hosting\nEffort: high\nClean body.\n")
+    assert lint(run, m).returncode == 0  # header lines name the setup and are not scanned
+
+
 # ---- secrets_scan ------------------------------------------------------------
 
 FAKE = {

@@ -453,6 +453,40 @@ Operating parameters
 - Public clarifications published by the organizers before this dispatch: <paste verbatim, or "none">.
 ```
 
+---
+
+## Official kickoff kit reconciliation (AM-19 to AM-28, Dec 14)
+
+The organizers published the kickoff kit at kick-off: `band-ai/starfield-buildathon-2026`, commit
+`4c87496` (2026-12-14), with `docs/participant-guide.md`, which calls itself "the authoritative
+rules". These amendments bring the factory in line with it. Where the guide and this spec
+disagree, **the guide wins**. The task material itself stays outside this repo.
+
+| # | The guide says | Was | Now |
+|---|---|---|---|
+| AM-19 | The guide is authoritative. Four gates; any failure is disqualification. | spec v1.0/v1.1 | Gates mapped to factory checks below; `harness check` and `harness run --mode isolated` are the final word before submitting. |
+| AM-20 | "No seat reads or receives a stage's spec ... until the folder before it is final"; judges mark every point where a later spec reached the room early. | Foreman lookahead gate: the design was checked against every later milestone, and the whole job was sent to both seats. | Foreman opens one milestone's material at a time, only after freezing the previous folder. The design gate checks the current and earlier milestones only, and blocks designs built for requirements not yet given. Builder: "build for, or guess at, a milestone you have not been given" is now a never. `make_dispatch.py --spec-dir` names each milestone's file and its sha256 instead of pasting all of them. |
+| AM-21 | "A coordinator must paste the complete task and spec into each delegated handoff." | The whole job, once. | The job plus the current milestone's complete material, pasted, in every milestone's first handoff to each seat; never a pointer to a file or an earlier message. |
+| AM-22 | "The reviewer independently runs the checks." | The Examiner ran only its own probes. | `factory/stage_check.py` (Examiner command card): exports the committed HEAD, runs the kit's `harness run`, keeps the full run in `artifacts/checks/` for the Foreman, and prints results only: claimed, highest stage, per-suite rate and file counts. No logs, test names or product paths reach the Examiner. `--final` runs isolated mode, as judged. A folder is accepted only if its final run claims the milestone. |
+| AM-23 | The kit holds specs, sample tests and simulators, opened stage by stage. | No kit. | `setup_workspaces.py --kit <checkout> --kit-python <venv python> --track <track>` copies it to `/factory/kit`. Walls: the Builder cannot reach it; the Examiner reads `kit/challenges/`; the Foreman reads requirements but not `kit/challenges/*/test/` or `kit/harness/`. The Foreman reads `artifacts/checks/`; the Examiner cannot. |
+| AM-24 | "OpenCode seats, and any session you started yourself, stay on the host" (Docker Sandboxes are only for Claude Code, Codex, Copilot and Cursor seats). | Builder and Examiner in Docker Sandboxes. | With OpenCode seats, the walls are the OpenCode permission rules plus `barrier_audit.py` only. `selftest.py` reports the filesystem wall as tool-rules-only. Use Claude Code seats in sandboxes (`claude.<role>.settings.json`) only if a stronger filesystem wall is worth the model change. |
+| AM-25 | Mandate file named after the seat as the room shows it; it starts with `Harness:`, `Model:`, and optionally `Effort:` and `Provider:` lines. | `Harness:` and `Model:` only. | Lines 3–4 are `Provider:` and `Effort:`. `lint_mandates.py` flags their placeholders and does not scan header lines. Seat names must stay exactly `Foreman`, `Builder`, `Examiner`. |
+| AM-26 | Repository layout: `README.md`, `FACTORY.md`, `mandates/`, `room.json` (Band console: Download full session, unchanged), `usage.json`, `stage-N/`. `harness usage` reads only Claude Code and Codex logs. | `usage.json` not produced. | `factory/opencode_usage.py` writes `usage.json` in the event's shape from OpenCode's database, limited to `/factory` and to the run's time window. `package_check.py` requires it. FACTORY.md still reports model, tokens, time and spend in prose. |
+| AM-27 | `harness check` scans mandates against the track's `vocabulary.json`, "identical to the list the organizers audit against". | Task nouns drafted by `task_terms.py` only. | `factory/banned_words.task.txt` (gitignored) = the `task_terms.py` draft + every `vocabulary.json` term. The mandates lint clean against it. `task_terms.py` now drops punctuation-only quoted fragments. |
+| AM-28 | Standing instructions from outside the room (a global `CLAUDE.md`/`AGENTS.md`, skills) count as mandate; memory from practice runs is human input. | Partly covered (skill tool denied). | Day 0: set `OPENCODE_DISABLE_CLAUDE_CODE=1`, no global AGENTS.md, empty OpenCode sessions for R1 (`--fresh`, fresh room). |
+
+Not changed, still open: the submission licence. The kit is Apache 2.0; the event page says
+submissions must be "MIT-compliant". The spec's MIT choice for the submission repo stands.
+
+Gate map, before submitting (R2):
+
+| Gate | Factory check |
+|---|---|
+| 1 seats + mandates | `lint_mandates.py` (no placeholders), mandate names = seat names, `harness check` |
+| 2 reciprocal @handles | the room itself; `harness check` |
+| 3 stage-1 builds clean | `stage_check.py --stage 1 --final`; `harness run --repo <fresh clone> --all --mode isolated` |
+| 4 generic mandates, spec not tests | `lint_mandates.py` with the task list; the barrier (the Builder never sees tests or probes) |
+
 ## Mandate change log (v1.0 → v1.1)
 
 The mandates are saved in `mandates/`. Every change below is generic: no task
@@ -475,7 +509,11 @@ words, endpoints, fields, codes, languages or framework names.
 | examiner.md | Reset through the reset address; counts per milestone first; new re-check duty | AM-10, AM-13 |
 | all three | New line under the heading: "The command card in your workspace gives the exact command for every factory tool you use." (the cards are written by `setup_workspaces.py`; mandates stay free of script names and paths) | Phase 5 |
 | all three | New "never": look at, list or search anything outside the seat's own workspace (the Foreman: also the Builder's repository; other paths only through the factory scripts). The rehearsal Foreman ran `find /` and the Examiner searched for the product's folders | Rehearsal |
-
+| foreman.md | Lookahead gate removed: the design is checked against the current and earlier milestones only; designs for requirements not yet given are blocked. One milestone's material is opened at a time; a frozen folder never changes | AM-20 |
+| foreman.md | Each milestone's complete material is pasted into its handoffs; acceptance needs a claiming final stage-check run | AM-21, AM-22 |
+| builder.md | "Design for later milestones" → never build for or guess at a milestone not yet given; copies leave out the version-control folder; the full commit id goes to the Foreman | AM-20 |
+| examiner.md | Runs the job's supplied check command through the stage-check script on every handoff; reports its summary lines, never asks for logs | AM-22 |
+| all three | Header lines 3–4: `Provider:` and `Effort:` | AM-25 |
 
 ## Rehearsal findings (BAND-less run, Dec 12)
 

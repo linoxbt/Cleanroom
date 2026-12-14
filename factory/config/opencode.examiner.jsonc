@@ -12,30 +12,35 @@
       "/factory/artifacts/fp/*": "deny",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
+      "/factory/artifacts/checks/*": "deny",
       "*.keys*": "deny"
     },
     "edit": {
       "*": "allow",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
+      "/factory/artifacts/checks/*": "deny",
       "*.keys*": "deny"
     },
     "glob": {
       "*": "allow",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
+      "/factory/artifacts/checks/*": "deny",
       "*.keys*": "deny"
     },
     "grep": {
       "*": "allow",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
+      "/factory/artifacts/checks/*": "deny",
       "*.keys*": "deny"
     },
     "list": {
       "*": "allow",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
+      "/factory/artifacts/checks/*": "deny",
       "*.keys*": "deny"
     },
     "bash": {
@@ -44,6 +49,8 @@
       "*../ws-builder*": "deny",
       "*/factory/ws-foreman*": "deny",
       "*../ws-foreman*": "deny",
+      "*/factory/artifacts/checks*": "deny",
+      "*../artifacts/checks*": "deny",
       "docker *": "deny",
       "podman *": "deny",
       "nerdctl *": "deny",
@@ -64,7 +71,8 @@
     },
     "external_directory": {
       "*": "deny",
-      "/factory/artifacts/fp/*": "allow"
+      "/factory/artifacts/fp/*": "allow",
+      "/factory/kit/challenges/*": "allow"
     },
     "webfetch": "deny",
     "websearch": "deny",

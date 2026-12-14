@@ -63,6 +63,11 @@
       "effect": "deny"
     },
     {
+      "action": "read",
+      "resource": "/factory/artifacts/checks/*",
+      "effect": "allow"
+    },
+    {
       "action": "shell",
       "resource": "cat /factory/artifacts/*",
       "effect": "deny"
@@ -120,6 +125,36 @@
     {
       "action": "shell",
       "resource": "*../ws-examiner*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "/factory/kit/harness/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/kit/harness/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*/factory/kit/harness*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*../kit/harness*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "/factory/kit/challenges/*/test/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/kit/challenges/*/test/*",
       "effect": "deny"
     },
     {

@@ -12,6 +12,7 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
+      "/factory/kit/*": "deny",
       "*.keys*": "deny"
     },
     "edit": {
@@ -19,6 +20,7 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
+      "/factory/kit/*": "deny",
       "*.keys*": "deny"
     },
     "glob": {
@@ -26,6 +28,7 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
+      "/factory/kit/*": "deny",
       "*.keys*": "deny"
     },
     "grep": {
@@ -33,6 +36,7 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
+      "/factory/kit/*": "deny",
       "*.keys*": "deny"
     },
     "list": {
@@ -40,6 +44,7 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
+      "/factory/kit/*": "deny",
       "*.keys*": "deny"
     },
     "bash": {
@@ -50,6 +55,8 @@
       "*../ws-foreman*": "deny",
       "*/factory/artifacts*": "deny",
       "*../artifacts*": "deny",
+      "*/factory/kit*": "deny",
+      "*../kit*": "deny",
       "docker *": "deny",
       "podman *": "deny",
       "nerdctl *": "deny",

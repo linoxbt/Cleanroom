@@ -10,7 +10,14 @@ Everything below runs on the build machine. Commands assume this factory repo is
 - [ ] BAND Desktop installed (spec §11 steps 1–3). `band daemon status` prints `daemon running`, and every line of `band doctor` starts with `[ok]`.
 - [ ] Settings > Integrations: OpenCode is ready (no "Not working" or "Out of date"). Turn on Claude Code too, if the fallback might be needed.
 - [ ] Settings > Runtime: idle timeout raised above the longest build or probe run. Owned OpenCode runtimes stop after 600 s idle [V]. Room activity feed includes tool calls.
-- [ ] Docker Sandboxes v0.47.0 or newer [V].
+- [ ] Docker daemon running. Docker Sandboxes are **not** used: BAND keeps OpenCode seats on the host (AM-24).
+- [ ] The event's kickoff kit and its own Python 3.12+ environment (the guide's "Prepare" section):
+  ```bash
+  git clone https://github.com/band-ai/starfield-buildathon-2026 ~/kit
+  python3.12 -m venv ~/kit-venv && ~/kit-venv/bin/pip install -r ~/kit/harness/requirements.txt
+  ~/kit-venv/bin/python -m playwright install chromium     # Linux: install --with-deps chromium
+  (cd ~/kit && ~/kit-venv/bin/python -m harness --help)
+  ```
 - [ ] Factory checks green on this machine:
   ```bash
   cd ~/cleanroom-factory && python3 -m pip install pytest jsonschema && python3 -m pytest
@@ -27,12 +34,13 @@ Everything below runs on the build machine. Commands assume this factory repo is
 ## 3. Workspaces and seats (A2, A4, A5, A6, A14, A15)
 
 - [ ] Throwaway submission repo for R0 (any empty repo; `seed_export.py` from `HEAD` is fine for a rehearsal).
-- [ ] `python3 factory/setup_workspaces.py --root /factory --repo <r0 repo> --human "<your BAND name>" --fresh`
+- [ ] `python3 factory/setup_workspaces.py --root /factory --repo <r0 repo> --human "<your BAND name>" --fresh --kit ~/kit --kit-python ~/kit-venv/bin/python --track toy`
+  (R1 uses `--track exposure`.) The kit is copied to `/factory/kit`; the Examiner's card gains `stage_check.py`.
 - [ ] Three owned agents created in BAND (`docs/SEATS.md` §2), each with its mandate attached and "Runtime check passed".
 - [ ] **Each seat really loaded its own config** (OpenCode reads `$PWD`; a launcher that gets it wrong loads no rules at all). First tool call from each seat: `pwd && opencode debug config | head -5`. The directory must be the seat's workspace and the model the one you chose. Then check the activity feed shows that model on the seat's first reply.
 - [ ] `opencode debug config` in each workspace shows a `permission` block, not `permissions` (OpenCode V1 rejects the V2 array). If your OpenCode is V2, install `factory/config/opencode2.<role>.jsonc` instead.
 - [ ] If BAND lets you set seat environment variables, set `OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` (the configs already deny the `skill` tool).
-- [ ] Sandboxes: the Builder mounts only `ws-builder`; the Examiner mounts only `ws-examiner` and `artifacts/fp`, with no container socket; the Foreman runs on the host.
+- [ ] All three seats run on the host (AM-24). The walls are the OpenCode rules plus the audit, so the self-tests run with `--host`, and their OS-level WARNINGS are expected. Say so in FACTORY.md.
 - [ ] New room with all three agents. Run the wall proofs in `docs/SEATS.md` §4 as tool calls from each seat (A4, A5, A6, A14).
 - [ ] Examiner: `bin/fx browser_check.py --expect-offline` → `BROWSER PASS ... offline=yes` (A15). If it reports UNAVAILABLE, record the fallback line in `factory/READY.md`.
 
@@ -49,7 +57,10 @@ Optional first pass without BAND: `rehearsal/room.py` runs the same three seats 
 and routes @mentions itself (see `rehearsal/README.md`). It tests the mandates, configs and
 protocol. It does not test BAND, its export format, its prompts or the sandboxes.
 
-Follow `docs/RUNBOOK.md` R0 with `rehearsal/dispatch.md`.
+Follow `docs/RUNBOOK.md` R0 with `rehearsal/dispatch.md`, or better, with the kit's practice
+track: `make_dispatch.py --spec-dir /factory/kit/challenges/toy/spec --track toy ...` (its full
+suite ships, so `stage_check.py` shows the whole loop). Finish the loop as the guide asks:
+download the room, `opencode_usage.py`, then `cd ~/kit && ~/kit-venv/bin/python -m harness check <toy result repo> --track toy`.
 
 - [ ] Every approval prompt seen gets a standing Allow always / Deny always answer (Runtime > Tool approvals) [V].
 - [ ] Repeat until a full rehearsal has **zero human messages after the dispatch and zero prompts**.

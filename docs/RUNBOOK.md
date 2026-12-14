@@ -31,7 +31,24 @@ repo clone at `~/submission` (S below).
 
 ## R1: Submitted run (after Mon Dec 14, 17:00 UTC only)
 
-At kick-off, as soon as the task is published (keep the task text outside this repo, e.g. `~/task.md`):
+**Starfield x BAND (Dec 14 kit, AM-19 to AM-28).** The task is the kit's four stage files. The
+banned list is the `task_terms.py` draft plus every term in the track's `vocabulary.json`; the
+dispatch names the stage files instead of pasting them:
+```bash
+cat ~/kit/challenges/exposure/spec/stage-*.md > ~/exposure-task.md      # outside this repo
+python3 F/factory/task_terms.py --task ~/exposure-task.md --out F/factory/banned_words.task.txt \
+    --vocabulary ~/kit/challenges/exposure/vocabulary.json
+python3 F/factory/lint_mandates.py F/mandates/*.md --banned F/factory/banned_words.txt \
+    --banned F/factory/banned_words.task.txt
+# after setup_workspaces.py (step 2, with --kit ~/kit --kit-python ~/kit-venv/bin/python --track exposure):
+python3 F/factory/make_dispatch.py --spec-dir /factory/kit/challenges/exposure/spec --track exposure \
+    --repo /factory/ws-builder --event "Starfield x BAND: Dark Factory" \
+    --url https://github.com/band-ai/starfield-buildathon-2026 --milestones 1,2,3,4 \
+    --notes F/docs/dispatch/exposure-notes.md --out ~/dispatch.md
+```
+The four sha256 values in the dispatch must match the kit's `kickoff-manifest.json`.
+
+Generic form, for a task published as one text (keep it outside this repo, e.g. `~/task.md`):
 ```bash
 python3 F/factory/task_terms.py --task ~/task.md --out F/factory/banned_words.task.txt
 #   review the draft by hand: delete generic words, add task nouns it missed
@@ -68,8 +85,10 @@ cd F && python3 -m pytest && python3 factory/lint_mandates.py mandates/*.md \
    human message. Sealed ratio 0.30.
 5. **Hands off.** Don't type in the room. Don't touch the workspaces. If a seat crashes, the
    factory's retry rules apply. A human restart is steering: log the time and reason for FACTORY.md §8.
-6. **After `FINAL-REPORT`:** stop recording. Room actions > Download > Full transcript. Save it
-   unchanged as `room.json`.
+6. **After `FINAL-REPORT`:** stop recording. Band console: the room's ⋮ > Download > **Download
+   full session** (never "filtered"). Save it unchanged as `room.json` at the repo root.
+7. **Usage:** `python3 F/factory/opencode_usage.py --out <repo>/usage.json --workspace /factory
+   --since <dispatch time, ISO UTC>` (the event's `harness usage` cannot see OpenCode seats).
 
 ---
 
@@ -114,7 +133,12 @@ cp ~/room.json . && cp /factory/ws-foreman/rulings/RULINGS.md rulings/
    ```bash
    python3 F/factory/package_check.py --repo <fresh clone> --stages <N> --mandates-from F/mandates
    ```
-   `PACKAGE PASS` is the Sunday exit criterion.
+   `PACKAGE PASS` is the Sunday exit criterion. Then the event's own checks, from the same fresh clone:
+   ```bash
+   cd ~/kit && ~/kit-venv/bin/python -m harness check <fresh clone> --track exposure
+   ~/kit-venv/bin/python -m harness run --track exposure --repo <fresh clone> --all --mode isolated
+   ```
+   Both must be clean: a `harness check` problem keeps the entry out of the ranking (AM-19).
 
 ---
 

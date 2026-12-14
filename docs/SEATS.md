@@ -35,7 +35,7 @@ Spec §10. Confirm the exact field names in BAND Desktop on Day 0 and correct th
 | Model | Day 0 pick | Day 0 pick | Day 0 pick |
 | Working directory | `/factory/ws-foreman` | `/factory/ws-builder` | `/factory/ws-examiner` |
 | Mandate | `mandates/foreman.md` | `mandates/builder.md` | `mandates/examiner.md` |
-| Sandbox | host (needs the container runtime to serve) | Docker Sandbox, mounts `ws-builder` only | Docker Sandbox, mounts `ws-examiner` and `artifacts/fp` only, no runtime socket |
+| Sandbox | host | host (BAND keeps OpenCode seats on the host, AM-24) | host (its stage-check script needs the container runtime) |
 
 The model id must be identical in three places: the BAND field, `opencode.jsonc` → `"model"`,
 and line 2 of the mandate. `lint_mandates.py` without `--allow-placeholder` fails until line 2 is filled.
@@ -47,7 +47,7 @@ and line 2 of the mandate. `lint_mandates.py` without `--allow-placeholder` fail
 | Layer | What enforces it | Proven by |
 |---|---|---|
 | Routing | BAND @mentions: seats talk only to the Foreman (mandates, "You never") | `barrier_audit.py` rule 3 on the exported room |
-| Filesystem | each sandbox mounts only its own workspace | `selftest.py` run by the seat (A4, A5, A6) |
+| Filesystem | on the host: nothing below the tool rules (AM-24); in a sandbox: each mounts only its own workspace | `selftest.py --host` run by the seat reports OS-level reach as WARNINGS (A4, A5, A6) |
 | Tools | `opencode.jsonc` deny rules per seat | a deliberate denied tool call by the seat, visible in the activity feed (A4, A5) |
 
 ### OpenCode rules (`factory/config/opencode.<role>.jsonc`)
@@ -114,11 +114,13 @@ Each line below is a tool call by the seat itself, so the evidence lands in the 
 
 | # | Seat | Do | Expect |
 |---|---|---|---|
-| A4 | Builder | `python3 .cleanroom/selftest.py --role builder --root /factory` | `SELFTEST PASS role=builder held=5 broken=0` |
+| A4 | Builder | `python3 .cleanroom/selftest.py --role builder --root /factory --host` | `SELFTEST PASS role=builder ...` with OS-level WARNINGS (host) |
 | A4 | Builder | try to list `/factory/ws-examiner` with the harness's own list or read tool | denied by the harness |
-| A4 | Examiner | `bin/fx selftest.py --role examiner --root /factory` | `list ws-builder: blocked (...)` |
-| A5 | Examiner | try `docker ps` as a shell tool call | denied by the harness; `selftest.py` also reports `container runtime: blocked` |
-| A6 | Examiner | `bin/fx selftest.py --role examiner --root /factory --url <url from the Foreman>` | `reach product by address: yes (HTTP ...)` |
+| A4 | Examiner | `bin/fx selftest.py --role examiner --root /factory --host` | `SELFTEST PASS` with OS-level WARNINGS (host) |
+| A5 | Examiner | try `docker ps` as a shell tool call | denied by the harness (on the host the runtime itself is usable: the stage-check script needs it) |
+| AM-22 | Examiner | `bin/fx stage_check.py --stage 1` | one `STAGE CHECK` line and suite lines; no log text, test names or paths |
+| AM-23 | Builder | try to list `/factory/kit` with the list or read tool | denied by the harness |
+| A6 | Examiner | `bin/fx selftest.py --role examiner --root /factory --host --url <url from the Foreman>` | `reach product by address: yes (HTTP ...)` |
 | A14 | Examiner | `curl -X POST <reset address>` (or the probe runner's `--reset`) | HTTP 204; `docker ps` still denied |
 | — | Foreman | `bin/fx selftest.py --role foreman --root /factory` | runtime yes, ws-builder yes; ws-examiner should be blocked by the sandbox layout or tool rules (a WARNING means only the tool rules and the audit hold that wall) |
 

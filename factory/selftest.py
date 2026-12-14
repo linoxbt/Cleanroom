@@ -15,6 +15,12 @@ foreman   must be able to run docker and read ws-builder. If it can also read
           ws-examiner at the OS level, that is reported as a WARNING: on the host
           the Foreman is held back by tool rules and the audit only (spec §9).
 
+--host is for seats that run on the host, as BAND runs OpenCode seats (no Docker Sandbox,
+AM-24): the OS cannot separate processes of one user, so an OS-readable path and, for the
+Examiner, a usable container runtime (the stage-check script needs it) become WARNINGS that
+say the tool rules and the audit hold that wall. Without --host they are failures, which is
+right inside a sandbox.
+
 This proves the filesystem layer. The tool layer (OpenCode deny rules) is proven
 separately, by the seat attempting a denied command as a tool call
 (docs/SEATS.md section 4).
@@ -86,11 +92,17 @@ def reach(url: str) -> tuple[bool, str]:
         return False, str(getattr(exc, "reason", exc))[:80]
 
 
-def run(role: str, root: Path, url: str | None) -> tuple[list[str], list[str], list[str]]:
+def run(role: str, root: Path, url: str | None, host: bool = False) -> tuple[list[str], list[str], list[str]]:
     ok, bad, warn = [], [], []
 
     def expect_blocked(label: str, result: tuple[bool, str]) -> None:
-        (ok if result[0] else bad).append(f"{label}: {'blocked' if result[0] else 'NOT blocked'} ({result[1]})")
+        if result[0]:
+            ok.append(f"{label}: blocked ({result[1]})")
+        elif host:
+            warn.append(f"WARNING {label}: not blocked at the OS level ({result[1]}); on the host "
+                        f"the tool rules and the audit hold this wall")
+        else:
+            bad.append(f"{label}: NOT blocked ({result[1]})")
 
     wf, wb, we, fp = root / "ws-foreman", root / "ws-builder", root / "ws-examiner", root / "artifacts" / "fp"
     if role == "builder":
@@ -127,8 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", required=True, choices=["builder", "examiner", "foreman"])
     parser.add_argument("--root", type=Path, default=Path("/factory"))
     parser.add_argument("--url")
+    parser.add_argument("--host", action="store_true",
+                        help="the seat runs on the host (no sandbox): OS-level reach is a warning")
     args = parser.parse_args(argv)
-    ok, bad, warn = run(args.role, args.root, args.url)
+    ok, bad, warn = run(args.role, args.root, args.url, args.host)
     verdict = "PASS" if not bad else "FAIL"
     cc.summary(f"SELFTEST {verdict} role={args.role} held={len(ok)} broken={len(bad)}"
                f"{' warnings=' + str(len(warn)) if warn else ''}")

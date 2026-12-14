@@ -14,6 +14,11 @@ Creates (idempotent unless --fresh):
                            tools only), bin/fx, .keys/cleanroom.env (FP_SALT only), opencode.jsonc
     --harness claude installs .claude/settings.json (the fallback) instead of opencode.jsonc.
     <root>/artifacts/fp/   fingerprint files: the Examiner writes, the Foreman reads through warden.py
+    <root>/artifacts/checks/  stage_check.py runs: full logs for the Foreman, walled off from the Examiner
+    <root>/kit/            with --kit: a copy of the event's kickoff kit (requirements, supplied checks).
+                           The Foreman reads its requirements, the Examiner its requirements and
+                           supplied checks; the Builder is walled off from it. --kit-python names the
+                           interpreter that has the kit's own requirements installed; --track the track.
 
 --fresh removes ws-builder, ws-examiner and artifacts first, as R1 requires: a fresh
 product clone, an empty probe repo and new keys. ws-foreman logs are kept.
@@ -32,6 +37,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -42,7 +48,8 @@ import cleanroom_common as cc
 
 HERE = Path(__file__).resolve().parent
 EXAMINER_TOOLS = ["cleanroom_common.py", "fingerprint.py", "envelope.py", "probe_runner.py",
-                  "probe-guide.md", "selftest.py", "browser_check.py"]
+                  "probe-guide.md", "selftest.py", "browser_check.py", "stage_check.py"]
+KIT_SKIP = {".git", ".venv", "venv", "runs", "__pycache__", "node_modules"}
 BUILDER_TOOLS = ["selftest.py", "cleanroom_common.py"]
 
 FX = """#!/usr/bin/env bash
@@ -55,6 +62,7 @@ script="${1:-}"
 shift
 [[ $script =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "USAGE bad script name"; exit 3; }
 if [[ -f "$HERE/.keys/cleanroom.env" ]]; then set -a; . "$HERE/.keys/cleanroom.env"; set +a; fi
+if [[ -f "$HERE/.cleanroom/env" ]]; then set -a; . "$HERE/.cleanroom/env"; set +a; fi
 path="$HERE/factory/$script"
 [[ -f $path ]] || { echo "USAGE no such factory script: $script"; exit 3; }
 case $script in
@@ -82,6 +90,8 @@ Never print, cat or echo anything under .keys or {root}/artifacts.
 | Ratchet before acceptance | `bin/fx ratchet.py check --repo {root}/ws-builder --upto N --counts "1:x/y,..."` |
 | Freeze an accepted folder | `bin/fx ratchet.py freeze --repo {root}/ws-builder --folder stage-N` |
 | Audit the exported room | `bin/fx barrier_audit.py --transcript room.json --seats seats.json --fingerprints-dir {root}/artifacts/fp` |
+| Read a supplied-check run | `{root}/artifacts/checks/<run>/` (the run id is in the Examiner's STAGE CHECK line) |
+| Requirements in the event kit | `{root}/kit/` (open a milestone's material only when that milestone starts) |
 
 Send the Examiner only the `url=` and `reset=` lines that `svc.py up` prints. Never a commit id.
 """,
@@ -101,6 +111,11 @@ Never print, cat or echo anything under .keys.
 | Open the sealed set (once) | `bin/fx envelope.py open --probes probes --milestone N --expect <posted sha256> --url <url> --reset <reset>` |
 | Wall self-test | `bin/fx selftest.py --role examiner --root {root} --url <url>` |
 | Browser check (interface probes) | `bin/fx browser_check.py --expect-offline` |
+| Supplied checks for milestone N (each handoff) | `bin/fx stage_check.py --stage N` |
+| Supplied checks, as judged (before closing N) | `bin/fx stage_check.py --stage N --final` |
+
+stage_check.py runs the job's supplied check command on the committed work and prints results only.
+Post its STAGE CHECK line and suite lines as they are. Never look for its logs.
 
 Post only the `[SEALED-HASH]` and `[SEALED-OPEN]` lines and runner summaries. Never probe bodies.
 """,
@@ -282,9 +297,20 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
     write_keys(we / ".keys" / "cleanroom.env", {"FP_SALT": keys["FP_SALT"]})
     cfg = install_config(we, "examiner", root, harness, opts)
     write(we / "COMMANDS.md", CARDS["examiner"].format(root=root))
+    if opts.get("kit"):
+        kit = root / "kit"
+        if kit.exists():
+            shutil.rmtree(kit)
+        shutil.copytree(Path(opts["kit"]), kit, ignore=lambda _d, names: [n for n in names if n in KIT_SKIP])
+        env = {"CLEANROOM_KIT": str(kit), "CLEANROOM_KIT_PYTHON": str(opts.get("kit_python") or "python3"),
+               "CLEANROOM_RESULT_REPO": str(wb), "CLEANROOM_TRACK": opts.get("track") or "",
+               "CLEANROOM_CHECKS_DIR": str(root / "artifacts" / "checks")}
+        write(we / ".cleanroom" / "env", "".join(f"{k}={shlex.quote(v)}\n" for k, v in env.items()))
+        notes.append(f"kit: copied to {kit}")
     exclude_locally(we, [".keys/", ".cleanroom/", ".claude/", cfg])
 
     fp.mkdir(parents=True, exist_ok=True)
+    (root / "artifacts" / "checks").mkdir(parents=True, exist_ok=True)
     return notes
 
 
@@ -298,6 +324,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--harness", choices=["opencode", "claude"], default="opencode")
     parser.add_argument("--models", default="", help="foreman=prov/model,builder=...,examiner=...")
     parser.add_argument("--provider-config", type=Path, help="JSON: OpenCode provider block(s) to merge in")
+    parser.add_argument("--kit", type=Path, help="the event's kickoff kit checkout, copied to <root>/kit")
+    parser.add_argument("--kit-python", type=Path, help="python with the kit's requirements installed")
+    parser.add_argument("--track", default="", help="the event track the supplied checks run")
     parser.add_argument("--attach-mandates", type=Path, metavar="DIR",
                         help="attach DIR/<role>.md as each seat's instructions (BAND does this itself)")
     args = parser.parse_args(argv)
@@ -307,7 +336,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         opts = {"models": parse_models(args.models),
                 "provider": cc.load_json_file(args.provider_config) if args.provider_config else None,
-                "mandates": args.attach_mandates}
+                "mandates": args.attach_mandates, "kit": args.kit, "track": args.track,
+                "kit_python": args.kit_python.absolute() if args.kit_python else None}
+        if args.kit and not (args.kit / "harness").is_dir():
+            raise cc.CliError("--kit must be the event's kickoff kit (it has a harness/ folder)")
+        if args.kit and not re.fullmatch(r"[a-z0-9_-]+", args.track or ""):
+            raise cc.CliError("--kit needs --track <name>")
         notes = setup(root, args.repo, args.human, args.fresh, args.rotate_keys, args.harness, opts)
     except _Failed as exc:
         cc.summary(f"SETUP FAIL {exc}")

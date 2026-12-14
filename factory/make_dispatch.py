@@ -5,6 +5,16 @@
         --milestones 1,2,3 --out ~/dispatch.md \\
         [--foreman Foreman] [--bar 90] [--ratio 0.30] [--clarifications clarifications.md]
 
+    # staged material (AM-19): one requirements file per milestone, named, never pasted here
+    python3 factory/make_dispatch.py --spec-dir /factory/kit/challenges/<track>/spec --track <track> \\
+        --repo /factory/ws-builder --event "<event name>" --url <kit url> --milestones 1,2,3,4 \\
+        --out ~/dispatch.md [--notes notes.md] [...]
+
+With --spec-dir the job names each milestone's file (stage-<N>.md in that folder) with its
+sha256 instead of pasting the text, as the event allows: the Foreman opens a milestone's file
+only when that milestone starts and pastes it into that milestone's handoffs. --notes adds
+further instructions for the band, verbatim (task-level detail belongs there, never in a mandate).
+
 The dispatch is the run's only human message, so it is built, not typed:
   * the task text goes in byte for byte (checked after rendering), with its sha256 printed
     so the pasted copy can be compared later;
@@ -46,6 +56,30 @@ Operating parameters
 """
 
 
+TEMPLATE_STAGED = """@{foreman} JOB
+Source: {event}, kickoff kit at {url}, retrieved {retrieved}. Track: {track}.
+This job has {count} milestones, one per stage. Each milestone's complete requirements are in its
+own file, listed below with its sha256. Open a milestone's file only when that milestone starts,
+after the folder of the milestone before it is frozen, and paste its complete text into every
+handoff for that milestone. Never open, quote or summarise a later milestone's file early.
+
+{files}
+
+Operating parameters
+- Milestones to attempt: {milestones}, in order. Stop at the first one that cannot be accepted and
+  report it with its evidence.
+- Result repository: {repo}. Product folders: {folders} at its root. Each folder is a complete
+  service with its own Dockerfile, RUN.md and source. Start each folder as a copy of the frozen one
+  before it, without the copy's version-control folder, and never change a frozen folder.
+- Working-set bar for the current milestone: {bar}%. Threshold for every earlier milestone: 50%.
+- Sealed ratio: {ratio}. Split seed: the milestone number.
+- Supplied checks: the event's check command runs through the Examiner's stage-check script, one
+  run at a time. A folder is accepted only if its final (isolated) run claims its milestone.
+- Product limits: one image, no outbound network at run time, 2 vCPU, 3 GiB.
+- Public clarifications published by the organizers before this dispatch: {clarifications}
+{notes}"""
+
+
 def parse_milestones(spec: str) -> list[int]:
     try:
         ms = [int(x) for x in spec.split(",") if x.strip()]
@@ -72,9 +106,37 @@ def render(task: str, event: str, url: str, ms: list[int], foreman: str, bar: in
         clarifications=("\n" + clarifications.strip("\n")) if clarifications and clarifications.strip() else "none.")
 
 
+def spec_files(spec_dir: Path, ms: list[int]) -> list[tuple[int, Path, str]]:
+    """(milestone, file, sha256) for each milestone's stage-<N>.md in spec_dir."""
+    out = []
+    for m in ms:
+        path = spec_dir / f"stage-{m}.md"
+        if not path.is_file():
+            raise cc.CliError(f"no requirements file for milestone {m}: {path}")
+        out.append((m, path, hashlib.sha256(path.read_bytes()).hexdigest()))
+    return out
+
+
+def render_staged(files: list[tuple[int, Path, str]], track: str, repo: str, event: str, url: str,
+                  ms: list[int], foreman: str, bar: int, ratio: float, clarifications: str | None,
+                  notes: str | None, retrieved: str) -> str:
+    return TEMPLATE_STAGED.format(
+        foreman=foreman, event=event, url=url, retrieved=retrieved, track=track, count=len(ms),
+        files="\n".join(f"- Milestone {m}: {p} (sha256 {h})" for m, p, h in files),
+        milestones=", ".join(map(str, ms)), repo=repo, folders=folders(ms), bar=bar,
+        ratio=cc.format_ratio(ratio),
+        clarifications=("\n" + clarifications.strip("\n")) if clarifications and clarifications.strip() else "none.",
+        notes=("\nFurther instructions\n" + notes.strip("\n") + "\n") if notes and notes.strip() else "")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = cc.Parser(description="Fill the v1.1 dispatch template.")
-    ap.add_argument("--task", required=True, type=Path)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--task", type=Path, help="the complete task text, pasted verbatim")
+    src.add_argument("--spec-dir", type=Path, help="folder holding stage-<N>.md per milestone (named, not pasted)")
+    ap.add_argument("--track", help="with --spec-dir: the event track")
+    ap.add_argument("--repo", help="with --spec-dir: the result repository's absolute path")
+    ap.add_argument("--notes", type=Path, help="with --spec-dir: further instructions, verbatim")
     ap.add_argument("--event", required=True, help="event name, as published")
     ap.add_argument("--url", required=True, help="where the task was published")
     ap.add_argument("--milestones", required=True, help="e.g. 1,2,3")
@@ -95,12 +157,30 @@ def main(argv: list[str] | None = None) -> int:
     if not re.match(r"https?://\S+$", args.url):
         raise cc.CliError("--url must be the http(s) address the task was published at")
     ms = parse_milestones(args.milestones)
+    clar = cc.read_text(args.clarifications) if args.clarifications else None
+    retrieved = args.retrieved or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if args.spec_dir:
+        if not args.track or not re.fullmatch(r"[a-z0-9_-]+", args.track):
+            raise cc.CliError("--spec-dir needs --track <name>")
+        if not args.repo or not args.repo.startswith("/"):
+            raise cc.CliError("--spec-dir needs --repo <absolute path of the result repository>")
+        files = spec_files(args.spec_dir.absolute(), ms)
+        notes = cc.read_text(args.notes) if args.notes else None
+        ensure_ignored(args.out)
+        text = render_staged(files, args.track, args.repo, args.event, args.url, ms, args.foreman,
+                             args.bar, args.ratio, clar, notes, retrieved)
+        if notes and notes.strip("\n") not in text:
+            raise cc.CliError("the rendered dispatch does not contain the notes verbatim")
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text)
+        cc.summary(f"DISPATCH OK staged milestones={','.join(map(str, ms))} ratio={cc.format_ratio(args.ratio)} "
+                   f"bar={args.bar} chars={len(text)} files={len(files)} out={args.out}")
+        return cc.EXIT_OK
+    if args.track or args.repo or args.notes:
+        raise cc.CliError("--track, --repo and --notes go with --spec-dir")
     task = cc.read_text(args.task)
     if not task.strip():
         raise cc.CliError(f"{args.task} is empty")
-    clar = cc.read_text(args.clarifications) if args.clarifications else None
-    retrieved = args.retrieved or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
     ensure_ignored(args.out)
     text = render(task, args.event, args.url, ms, args.foreman, args.bar, args.ratio, clar, retrieved)
     if task.strip("\n") not in text:  # the whole point: the task goes in unchanged

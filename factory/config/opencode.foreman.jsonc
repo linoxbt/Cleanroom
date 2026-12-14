@@ -10,28 +10,41 @@
     "read": {
       "*": "allow",
       "/factory/artifacts/*": "deny",
+      "/factory/artifacts/checks/*": "allow",
       "/factory/ws-examiner/*": "deny",
+      "/factory/kit/harness/*": "deny",
+      "/factory/kit/challenges/*/test/*": "deny",
       "*.keys*": "deny"
     },
     "edit": {
       "*": "allow",
       "/factory/ws-builder/*": "deny",
       "/factory/ws-examiner/*": "deny",
+      "/factory/kit/harness/*": "deny",
+      "/factory/kit/challenges/*/test/*": "deny",
       "*.keys*": "deny"
     },
     "glob": {
       "*": "allow",
       "/factory/ws-examiner/*": "deny",
+      "/factory/kit/harness/*": "deny",
+      "/factory/kit/challenges/*/test/*": "deny",
       "*.keys*": "deny"
     },
     "grep": {
       "*": "allow",
+      "/factory/artifacts/*": "deny",
+      "/factory/artifacts/checks/*": "allow",
       "/factory/ws-examiner/*": "deny",
+      "/factory/kit/harness/*": "deny",
+      "/factory/kit/challenges/*/test/*": "deny",
       "*.keys*": "deny"
     },
     "list": {
       "*": "allow",
       "/factory/ws-examiner/*": "deny",
+      "/factory/kit/harness/*": "deny",
+      "/factory/kit/challenges/*/test/*": "deny",
       "*.keys*": "deny"
     },
     "bash": {
@@ -45,6 +58,8 @@
       "git -C /factory/ws-builder reset *": "deny",
       "*/factory/ws-examiner*": "deny",
       "*../ws-examiner*": "deny",
+      "*/factory/kit/harness*": "deny",
+      "*../kit/harness*": "deny",
       "*.keys*": "deny",
       "printenv *": "deny",
       "env": "deny",

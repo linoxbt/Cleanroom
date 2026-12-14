@@ -8,7 +8,7 @@
 Run it on a FRESH clone (git clone, not your working copy), so it sees what judges see.
 
 Checks, each reported as one line:
-  files      README.md, FACTORY.md, LICENSE, room.json, mandates/{foreman,builder,examiner}.md,
+  files      README.md, FACTORY.md, LICENSE, room.json, usage.json, mandates/{foreman,builder,examiner}.md,
              factory/, design/DESIGN-1.md, rulings/RULINGS.md, reports/{audit.txt, clean_check.txt,
              ratchet.txt, metrics.json}, examiner-evidence/, docs/slides.pdf
   stages     stage-1 ... stage-N each have a Dockerfile and RUN.md; no stage beyond N
@@ -32,7 +32,7 @@ import lint_mandates
 import secrets_scan
 
 HERE = Path(__file__).resolve().parent
-REQUIRED = ["README.md", "FACTORY.md", "LICENSE", "room.json", "mandates/foreman.md", "mandates/builder.md",
+REQUIRED = ["README.md", "FACTORY.md", "LICENSE", "room.json", "usage.json", "mandates/foreman.md", "mandates/builder.md",
             "mandates/examiner.md", "factory/warden.py", "design/DESIGN-1.md", "rulings/RULINGS.md",
             "reports/audit.txt", "reports/clean_check.txt", "reports/ratchet.txt", "reports/metrics.json",
             "examiner-evidence", "docs/slides.pdf"]

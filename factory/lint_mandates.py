@@ -5,7 +5,8 @@
         [--banned factory/banned_words.task.txt] [--allow-placeholder]
 
 Each mandate must:
-  * start with "Harness: <name>" on line 1 and "Model: <id>" on line 2. A "<...>"
+  * start with "Harness: <name>" on line 1 and "Model: <id>" on line 2, optionally followed by
+    "Provider: <...>" and "Effort: <...>" lines (also placeholders until Day 0). A "<...>"
     placeholder model is an error unless --allow-placeholder is given (CI before Day 0);
   * contain no banned term from line 3 on.
 
@@ -66,7 +67,13 @@ def lint_file(path: Path, terms: list[Term], allow_placeholder: bool) -> list[st
         problems.append(f"{path}:2: second line must be 'Model: <id>'")
     elif re.search(r"<[^>]*>", m2.group(1)) and not allow_placeholder:
         problems.append(f"{path}:2: model is still a placeholder")
-    for i, line in enumerate(lines[2:], 3):
+    # Optional header lines the event guide recommends: they name the seat's setup, not the task.
+    body = 2
+    while body < len(lines) and (h := re.fullmatch(r"(Provider|Effort): (\S.*)", lines[body])):
+        if re.search(r"<[^>]*>", h.group(2)) and not allow_placeholder:
+            problems.append(f"{path}:{body + 1}: {h.group(1).lower()} is still a placeholder")
+        body += 1
+    for i, line in enumerate(lines[body:], body + 1):
         for term in terms:
             if term.regex.search(line):
                 problems.append(f"{path}:{i}: banned {term.label}")
