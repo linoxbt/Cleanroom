@@ -59,5 +59,5 @@ Follow `docs/RUNBOOK.md` R0 with `rehearsal/dispatch.md`.
 ## 6. Before kick-off (Mon Dec 14, 18:00 Lagos)
 
 - [ ] Open questions ready to ask publicly (spec §15, seven items).
-- [ ] At kick-off: write task nouns into `factory/banned_words.task.txt` (gitignored). Then run
+- [ ] At kick-off: draft the task nouns with `python3 factory/task_terms.py --task ~/task.md --out factory/banned_words.task.txt` (gitignored), review the draft by hand, then build the dispatch with `make_dispatch.py` (`docs/RUNBOOK.md` R1). Then run
   `python3 factory/lint_mandates.py mandates/*.md --banned factory/banned_words.txt --banned factory/banned_words.task.txt`.

@@ -31,6 +31,19 @@ repo clone at `~/submission` (S below).
 
 ## R1: Submitted run (after Mon Dec 14, 17:00 UTC only)
 
+At kick-off, as soon as the task is published (keep the task text outside this repo, e.g. `~/task.md`):
+```bash
+python3 F/factory/task_terms.py --task ~/task.md --out F/factory/banned_words.task.txt
+#   review the draft by hand: delete generic words, add task nouns it missed
+python3 F/factory/lint_mandates.py F/mandates/*.md --banned F/factory/banned_words.txt \
+    --banned F/factory/banned_words.task.txt --allow-placeholder
+python3 F/factory/make_dispatch.py --task ~/task.md --event "<event name>" --url <task url> \
+    --milestones <1,2,...> --out ~/dispatch.md [--clarifications ~/clarifications.md]
+```
+`task_terms.py` only proposes words the seed files never use, so the lint and `seed_export.py`
+stay green with the draft; both scripts refuse to write anywhere git would commit.
+Regenerate the dispatch if the organizers publish clarifications before you paste it.
+
 Pre-flight, the day before (Thu Dec 17): factory frozen and tagged.
 ```bash
 cd F && python3 -m pytest && python3 factory/lint_mandates.py mandates/*.md \
@@ -51,7 +64,7 @@ cd F && python3 -m pytest && python3 factory/lint_mandates.py mandates/*.md \
    Agents still point at the same workdirs and mandates. Re-run `docs/SEATS.md` §4 in a scratch
    room if anything changed since R0.
 3. **Start screen recording** of the BAND Desktop room. The video must include it [V].
-4. **Paste the dispatch** (`docs/spec/AMENDMENTS-v1.1.md`, dispatch template v1.1) as the only
+4. **Paste the dispatch** (`~/dispatch.md` from `make_dispatch.py`, template v1.1) as the only
    human message. Sealed ratio 0.30.
 5. **Hands off.** Don't type in the room. Don't touch the workspaces. If a seat crashes, the
    factory's retry rules apply. A human restart is steering: log the time and reason for FACTORY.md §8.
