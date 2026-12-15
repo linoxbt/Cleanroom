@@ -74,23 +74,23 @@ def summarise(report: dict, stage: int, mode: str, run_id: str) -> tuple[bool, l
 
 
 def _committed(repo: Path, folder: str) -> bool:
-    p = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"HEAD:{folder}"], capture_output=True)
-    return p.returncode == 0
+    with cc.repo_mirror(repo) as mirror:
+        return cc.mirror_git(mirror, "cat-file", "-e", f"HEAD:{folder}").returncode == 0
 
 
 def _export_head(repo: Path, dest: Path) -> str:
-    """Write the committed tree at HEAD to dest; return the commit id (kept out of stdout)."""
-    def git(*a: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(repo), *a], capture_output=True)
-    head = git("rev-parse", "--verify", "HEAD")
-    if head.returncode:
-        raise cc.CliError("the result repository has no commit to check")
-    tar = git("archive", "--format=tar", "HEAD")
-    if tar.returncode:
-        raise cc.CliError("could not export the committed tree")
+    """Write the committed tree at HEAD to dest; return the commit id (kept out of stdout).
+    Reads a private mirror, so nothing in the Builder's git config runs here."""
+    with cc.repo_mirror(repo) as mirror:
+        head = cc.mirror_git(mirror, "rev-parse", "--verify", "HEAD")
+        if head.returncode:
+            raise cc.CliError("the result repository has no commit to check")
+        tar = cc.mirror_git(mirror, "archive", "--format=tar", "HEAD", text=False)
+        if tar.returncode:
+            raise cc.CliError("could not export the committed tree")
     dest.mkdir(parents=True)
     subprocess.run(["tar", "-x", "-C", str(dest)], input=tar.stdout, check=True)
-    return head.stdout.decode().strip()
+    return head.stdout.strip()
 
 
 def main(argv: list[str] | None = None) -> int:

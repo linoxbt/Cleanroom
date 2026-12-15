@@ -31,8 +31,8 @@ Exit codes: 0 pass, 1 fail, 3 usage/IO error.
 from __future__ import annotations
 
 import json
+import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -44,15 +44,15 @@ STAGE = "stage-{}"
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    """git on a mirror from cc.repo_mirror, never on the Builder's own repository."""
+    p = cc.mirror_git(repo, *args)
     if check and p.returncode != 0:
         raise cc.CliError(f"git {' '.join(args[:2])} failed: {p.stderr.strip()[:200]}")
     return p.stdout
 
 
 def tree_hash(repo: Path, ref: str, folder: str) -> str | None:
-    p = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}:{folder}"],
-                       capture_output=True, text=True)
+    p = cc.mirror_git(repo, "rev-parse", "--verify", "--quiet", f"{ref}:{folder}")
     return p.stdout.strip() or None
 
 
@@ -77,7 +77,7 @@ def structural_problems(repo: Path, ref: str, folder: str) -> list[str]:
 
 
 def diff_stat(repo: Path, a: str, b: str) -> str:
-    out = git(repo, "diff", "--shortstat", a, b, check=False).strip()
+    out = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--shortstat", a, b, check=False).strip()
     return out or "no changes"
 
 
@@ -98,8 +98,34 @@ def load_frozen(path: Path) -> dict:
     return cc.load_json_file(path) if path.is_file() else {}
 
 
+def dirty_files(worktree: Path, mirror: Path, ref: str, folder: str) -> list[str]:
+    """Tracked files under folder whose bytes differ from the commit, found without running git
+    in the Builder's worktree (its config could name filters or a monitor that run code)."""
+    listing = git(mirror, "ls-tree", "-r", "--full-tree", ref, "--", folder)
+    out = []
+    for line in listing.splitlines():
+        meta, path = line.split("\t", 1)
+        mode, kind, blob = meta.split()
+        if kind != "blob":
+            continue
+        f = worktree / path
+        try:
+            data = os.readlink(f).encode() if f.is_symlink() else f.read_bytes()
+        except OSError:
+            out.append(path)
+            continue
+        if cc.git_blob_id(data) != blob:
+            out.append(path)
+    return out
+
+
 def cmd_check(args) -> int:
-    repo, ref, n = Path(args.repo), args.ref, args.upto
+    with cc.repo_mirror(args.repo) as mirror:
+        return _check(args, mirror)
+
+
+def _check(args, repo: Path) -> int:
+    ref, n = args.ref, args.upto
     if n < 1:
         raise cc.CliError("--upto must be >= 1")
     git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
@@ -153,9 +179,14 @@ def cmd_check(args) -> int:
 
 
 def cmd_freeze(args) -> int:
-    repo, ref, folder = Path(args.repo), args.ref, args.folder
-    if not re.fullmatch(r"stage-\d+", folder):
+    if not re.fullmatch(r"stage-\d+", args.folder):
         raise cc.CliError("--folder must look like stage-N")
+    with cc.repo_mirror(args.repo) as mirror:
+        return _freeze(args, mirror)
+
+
+def _freeze(args, repo: Path) -> int:
+    ref, folder = args.ref, args.folder
     th = tree_hash(repo, ref, folder)
     if th is None:
         raise cc.CliError(f"{folder} not found at {ref}")
@@ -163,7 +194,7 @@ def cmd_freeze(args) -> int:
     if problems:
         cc.summary(f"RATCHET FREEZE REFUSED {folder} {problems[0]}")
         return cc.EXIT_FAIL
-    dirty = git(repo, "status", "--porcelain", "--", folder).strip()
+    dirty = dirty_files(Path(args.repo), repo, ref, folder) if ref == "HEAD" else []
     frozen = load_frozen(args.frozen)
     if folder in frozen:
         if frozen[folder]["tree"] == th:

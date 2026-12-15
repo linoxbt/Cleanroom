@@ -61,7 +61,13 @@ script="${1:-}"
 [[ -n $script ]] || { echo "USAGE fx <script> [args...]"; exit 3; }
 shift
 [[ $script =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "USAGE bad script name"; exit 3; }
-if [[ -f "$HERE/.keys/cleanroom.env" ]]; then set -a; . "$HERE/.keys/cleanroom.env"; set +a; fi
+# Only the scripts that use a key get the keys; every other script (serving, checks, freezes)
+# runs without them, so nothing those scripts start can inherit or read them from this process.
+case $script in
+  warden.py|fingerprint.py|barrier_audit.py)
+    if [[ -f "$HERE/.keys/cleanroom.env" ]]; then set -a; . "$HERE/.keys/cleanroom.env"; set +a; fi ;;
+  *) unset FP_SALT WARDEN_KEY ;;
+esac
 if [[ -f "$HERE/.cleanroom/env" ]]; then set -a; . "$HERE/.cleanroom/env"; set +a; fi
 path="$HERE/factory/$script"
 [[ -f $path ]] || { echo "USAGE no such factory script: $script"; exit 3; }
@@ -174,7 +180,9 @@ def remove_tree(tree: Path) -> None:
     shutil.rmtree(tree)
 
 
-def copy_tools(src: Path, dest: Path, names: list[str] | None) -> None:
+def copy_tools(src: Path, dest: Path, names: list[str] | None, seal: bool = True) -> None:
+    """Copy factory tools into a seat's workspace. With seal=False the caller adds files
+    (command card, mandate) to dest first and calls seal_readonly(dest) itself."""
     make_writable(dest)
     dest.mkdir(parents=True, exist_ok=True)
     if names is None:
@@ -183,7 +191,8 @@ def copy_tools(src: Path, dest: Path, names: list[str] | None) -> None:
     else:
         for n in names:
             shutil.copy2(src / n, dest / n)
-    seal_readonly(dest)
+    if seal:
+        seal_readonly(dest)
 
 
 def exclude_locally(repo: Path, patterns: list[str]) -> None:
@@ -313,9 +322,13 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
     else:
         notes.append("ws-builder: existing clone kept")
     wb.chmod(0o700)
+    # .cleanroom holds the Builder's tools, card and mandate copy. It is sealed read-only at the
+    # end, so a re-run (any user, not only root) first makes it writable again.
+    make_writable(wb / ".cleanroom")
     cfg = install_config(wb, "builder", root, harness, opts)
-    copy_tools(HERE, wb / ".cleanroom", BUILDER_TOOLS)
+    copy_tools(HERE, wb / ".cleanroom", BUILDER_TOOLS, seal=False)
     write(wb / ".cleanroom" / "COMMANDS.md", CARDS["builder"].format(root=root))
+    seal_readonly(wb / ".cleanroom")
     exclude_locally(wb, [cfg, ".cleanroom/", ".claude/"])
 
     # examiner: private probe repo

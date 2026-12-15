@@ -6,8 +6,11 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -272,17 +275,25 @@ def test_setup_refuses_bad_input(run, tmp_path, product_repo):
 def test_fx_wrapper_loads_keys_without_exposing_them(run, tmp_path, product_repo):
     root = tmp_path / "f"
     assert setup_run(run, root, product_repo).returncode == 0
-    wf = root / "ws-foreman"
-    (wf / "factory" / "keyprobe.py").write_text(
-        "import os\nprint('salt' if len(os.environ.get('FP_SALT', '')) == 64 else 'none',"
-        " 'key' if os.environ.get('WARDEN_KEY') else 'nokey')\n")
-    p = subprocess.run([str(wf / "bin" / "fx"), "keyprobe.py"], capture_output=True, text=True,
-                       env={k: v for k, v in os.environ.items() if k not in ("FP_SALT", "WARDEN_KEY")})
-    assert p.stdout.strip() == "salt key"
-    we = root / "ws-examiner"
-    (we / "factory" / "keyprobe.py").write_text((wf / "factory" / "keyprobe.py").read_text())
-    p = subprocess.run([str(we / "bin" / "fx"), "keyprobe.py"], capture_output=True, text=True)
-    assert p.stdout.strip() == "salt nokey"
+    probe = ("import os\nprint('salt' if len(os.environ.get('FP_SALT', '')) == 64 else 'none',"
+             " 'key' if os.environ.get('WARDEN_KEY') else 'nokey')\n")
+    clean = {k: v for k, v in os.environ.items() if k not in ("FP_SALT", "WARDEN_KEY")}
+    wf, we = root / "ws-foreman", root / "ws-examiner"
+
+    def fx(ws, script, env=None):
+        return subprocess.run([str(ws / "bin" / "fx"), script], capture_output=True, text=True,
+                              env=env or clean).stdout.strip()
+
+    # a key-using script gets the workspace's keys (the probe stands in for it here) ...
+    (wf / "factory" / "warden.py").write_text(probe)
+    assert fx(wf, "warden.py") == "salt key"
+    (we / "factory" / "fingerprint.py").write_text(probe)
+    assert fx(we, "fingerprint.py") == "salt nokey"
+    # ... and any other script runs without them, even when the caller's env holds them (review 2, B2)
+    for ws in (wf, we):
+        (ws / "factory" / "keyprobe.py").write_text(probe)
+        assert fx(ws, "keyprobe.py") == "none nokey"
+        assert fx(ws, "keyprobe.py", env={**clean, "FP_SALT": "x" * 64, "WARDEN_KEY": "y" * 64}) == "none nokey"
     for bad in ("../../etc/passwd", "nope.py", ""):
         p = subprocess.run([str(wf / "bin" / "fx"), bad], capture_output=True, text=True)
         assert p.returncode == 3, bad
@@ -528,3 +539,125 @@ def test_seat_tools_are_read_only_and_keys_private(run, tmp_path, product_repo):
     assert setup_run(run, root, product_repo).returncode == 0
     r = setup_run(run, root, product_repo, "--fresh")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _as_nobody() -> list[str] | None:
+    """A prefix that runs a command as an unprivileged user, or None when that is not possible."""
+    if os.geteuid() != 0:
+        return []  # already unprivileged: run as is
+    if shutil.which("setpriv") is None:
+        return None
+    return ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--"]
+
+
+def test_setup_runs_and_reruns_as_an_unprivileged_user(request, product_repo):
+    # Review 2, B1: a non-root user must be able to set up, re-run with mandates, and --fresh.
+    prefix = _as_nobody()
+    if prefix is None:
+        pytest.skip("cannot drop privileges here")
+    # pytest's own tmp tree is private to root, so the unprivileged user gets a world-traversable base
+    base = Path(tempfile.mkdtemp(prefix="cleanroom-unpriv-"))
+    request.addfinalizer(lambda: shutil.rmtree(base, ignore_errors=True))
+    base.chmod(0o755)
+    shutil.copytree(product_repo, base / "product")
+    if os.geteuid() == 0:
+        for p in [base, *base.rglob("*")]:
+            os.chown(p, 65534, 65534, follow_symlinks=False)
+    root = base / "factory-root"
+    env = {k: v for k, v in os.environ.items() if k not in ("FP_SALT", "WARDEN_KEY")}
+    env.update(HOME=str(base), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=str(base / ".gitconfig"))
+    (base / ".gitconfig").write_text("[safe]\n\tdirectory = *\n")
+    if os.geteuid() == 0:
+        os.chown(base / ".gitconfig", 65534, 65534)
+
+    def go(*extra):
+        cmd = [*prefix, sys.executable, str(FACTORY / "setup_workspaces.py"), "--root", str(root),
+               "--repo", str(base / "product"), "--human", "Lino", *extra]
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
+
+    for extra in ((), ("--attach-mandates", str(REPO / "mandates")), ("--fresh",)):
+        r = go(*extra)
+        assert r.returncode == 0, (extra, r.stdout + r.stderr)
+    cr = root / "ws-builder" / ".cleanroom"
+    assert (cr / "COMMANDS.md").is_file()
+    assert stat.S_IMODE(cr.stat().st_mode) == 0o555
+    # read-only really holds for this user: the seat cannot edit its own tools
+    if prefix:
+        w = subprocess.run([*prefix, "sh", "-c", f"echo x >> {cr / 'warden.py'}"], capture_output=True, text=True)
+        assert w.returncode != 0
+
+
+GIT_TRAPS = """
+[core]
+\tfsmonitor = {hook}
+\thooksPath = {hooks}
+[filter "trap"]
+\tsmudge = {hook}
+\tclean = {hook}
+[diff]
+\texternal = {hook}
+"""
+
+
+@pytest.mark.parametrize("tool", ["ratchet-freeze", "ratchet-check", "stage-export", "svc-export"])
+def test_builder_git_config_never_runs_in_factory_scripts(tmp_path, tool, monkeypatch):
+    # Review 2, B2: the Builder's .git/config can name programs (fsmonitor, hooks, filters, external
+    # diff). Factory scripts read its repo through a private mirror, so none of them ever runs.
+    repo = tmp_path / "builder"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "stage-1").mkdir()
+    for name in ("Dockerfile", "RUN.md", "app.txt"):
+        (repo / "stage-1" / name).write_text(f"{name}\n")
+    (repo / ".gitattributes").write_text("* filter=trap\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "s1")
+    (repo / "stage-1" / "app.txt").write_text("changed\n")  # dirty worktree: status would consult it
+    marker = tmp_path / "ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\nenv > {marker}\ncat\n")
+    hook.chmod(0o755)
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for h in ("post-index-change", "reference-transaction", "post-checkout"):
+        (hooks / h).write_text(f"#!/bin/sh\nenv > {marker}\n")
+        (hooks / h).chmod(0o755)
+    with open(repo / ".git" / "config", "a") as f:
+        f.write(GIT_TRAPS.format(hook=hook, hooks=hooks))
+    monkeypatch.setenv("FP_SALT", "s" * 64)
+    monkeypatch.setenv("WARDEN_KEY", "k" * 64)
+    import ratchet
+    import stage_check
+    import svc
+    if tool == "ratchet-freeze":
+        assert ratchet.main(["freeze", "--repo", str(repo), "--folder", "stage-1",
+                             "--frozen", str(tmp_path / "frozen.json")]) == 0
+    elif tool == "ratchet-check":
+        assert ratchet.main(["check", "--repo", str(repo), "--upto", "1",
+                             "--frozen", str(tmp_path / "frozen.json")]) == 0
+    elif tool == "stage-export":
+        stage_check._export_head(repo, tmp_path / "export")
+        assert (tmp_path / "export" / "stage-1" / "app.txt").read_text() == "app.txt\n"
+    else:
+        svc.export_commit_folder(repo, "HEAD", "stage-1", tmp_path / "ctx")
+    assert not marker.exists(), "a program named in the Builder's git config ran: " + tool
+
+
+def test_freeze_notes_uncommitted_changes_without_git_status(tmp_path, capsys):
+    import ratchet
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "stage-1").mkdir()
+    for name in ("Dockerfile", "RUN.md"):
+        (repo / "stage-1" / name).write_text(f"{name}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "s1")
+    assert ratchet.main(["freeze", "--repo", str(repo), "--folder", "stage-1",
+                         "--frozen", str(tmp_path / "a.json")]) == 0
+    assert "uncommitted" not in capsys.readouterr().out
+    (repo / "stage-1" / "RUN.md").write_text("edited\n")
+    assert ratchet.main(["freeze", "--repo", str(repo), "--folder", "stage-1",
+                         "--frozen", str(tmp_path / "b.json")]) == 0
+    assert "uncommitted" in capsys.readouterr().out

@@ -20,13 +20,16 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import hmac
 import json
 import os
 import re
-import unicodedata
+import subprocess
 import sys
+import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Iterable, NoReturn
 
@@ -157,6 +160,57 @@ def scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS}
     env.update(extra or {})
     return env
+
+
+# ------------------------------------------------------------ git on a seat's repo
+#
+# Another seat controls its repository's .git/config and hooks. Git run directly in that repo
+# can execute programs it names (fsmonitor, hooks, clean/smudge filters, external diff), and
+# those programs would run in a process that may hold the factory keys and can read this
+# seat's files. So factory scripts never run git inside such a repo: they take a private mirror
+# with `clone --mirror --no-local` (only upload-pack reads the source, and it honours no
+# program-running setting from repository config) and run git on the mirror, whose config is
+# their own, with the keys removed from the environment.
+
+GIT_HARDEN = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+              "-c", "core.untrackedCache=false", "-c", "diff.external=", "-c", "protocol.allow=never",
+              "-c", "protocol.file.allow=always")
+
+
+def git_env() -> dict[str, str]:
+    env = scrubbed_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+                        "GIT_OPTIONAL_LOCKS": "0"})
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+              "GIT_CONFIG_COUNT", "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH"):
+        env.pop(k, None)
+    return env
+
+
+@contextlib.contextmanager
+def repo_mirror(repo: Path | str):
+    """Yield the path of a private bare mirror of `repo` (all refs, HEAD as in the source)."""
+    src = Path(repo).resolve()
+    if not src.exists():
+        raise CliError(f"no repository at {repo}")
+    with tempfile.TemporaryDirectory(prefix="cr-mirror-") as tmp:
+        dest = Path(tmp) / "mirror.git"
+        p = subprocess.run(["git", *GIT_HARDEN, "clone", "--mirror", "--no-local", "--quiet",
+                            str(src), str(dest)], capture_output=True, text=True, env=git_env())
+        if p.returncode != 0:
+            raise CliError(f"cannot read the repository {repo}: {p.stderr.strip()[:200]}")
+        yield dest
+
+
+def mirror_git(mirror: Path, *args: str, text: bool = True, input=None) -> subprocess.CompletedProcess:
+    """Run git on a mirror from repo_mirror."""
+    return subprocess.run(["git", "--git-dir", str(mirror), *GIT_HARDEN, *args], capture_output=True,
+                          text=text, input=input, env=git_env())
+
+
+def git_blob_id(data: bytes) -> str:
+    """The id git gives this content as a blob (no filters), computed without running git."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def loads_strict(raw: str):

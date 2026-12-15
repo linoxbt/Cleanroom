@@ -134,18 +134,18 @@ def export_commit_folder(repo: Path, sha: str, folder: str, dest: Path) -> Path:
         raise cc.CliError(f"invalid commit: {sha!r}")
     if not re.fullmatch(r"[\w.-]+", folder) or folder in (".", ".."):
         raise cc.CliError(f"invalid folder name: {folder!r}")
-    rev = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", f"{sha}^{{commit}}"],
-                         capture_output=True, text=True)
-    if rev.returncode != 0:
-        raise cc.CliError(f"commit {sha} not found in {repo}")
-    full_sha = rev.stdout.strip()
-    arch = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", full_sha, folder],
-                          capture_output=True)
+    with cc.repo_mirror(repo) as mirror:  # never run git inside the Builder's repository
+        rev = cc.mirror_git(mirror, "rev-parse", "--verify", f"{sha}^{{commit}}")
+        if rev.returncode != 0:
+            raise cc.CliError(f"commit {sha} not found in {repo}")
+        full_sha = rev.stdout.strip()
+        arch = cc.mirror_git(mirror, "archive", "--format=tar", full_sha, folder, text=False)
     if arch.returncode != 0:
         raise cc.CliError(f"folder {folder} not found at {full_sha[:12]}")
     with tarfile.open(fileobj=io.BytesIO(arch.stdout)) as tar:
         tar.extractall(dest, filter="data")
     out = dest / folder
+    (dest / ".commit").write_text(full_sha + "\n")
     if not (out / "Dockerfile").is_file():
         raise _Failed(f"{folder} has no Dockerfile at {full_sha[:12]}")
     return out
@@ -331,8 +331,7 @@ def cmd_up(args) -> int:
             if not (args.repo and args.sha and args.folder):
                 raise cc.CliError("--repo, --sha and --folder are required (or use --dir)")
             context = export_commit_folder(Path(args.repo), args.sha, args.folder, Path(tmp))
-            commit = subprocess.run(["git", "-C", args.repo, "rev-parse", f"{args.sha}^{{commit}}"],
-                                    capture_output=True, text=True).stdout.strip()
+            commit = (context.parent / ".commit").read_text().strip()
             label = re.sub(r"[^a-z0-9-]", "-", args.folder.lower())
             image = f"cr-{label}:{commit[:12]}"
         build = ["docker", "build", "--label", "cleanroom=svc", "-t", image, str(context)]
