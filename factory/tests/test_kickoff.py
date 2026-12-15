@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 
 import pytest
@@ -78,18 +79,22 @@ def test_vocabulary_terms_are_added_and_active(run, tmp_path):
     task = tmp_path / "task.md"
     task.write_text(TASK)
     vocab = tmp_path / "vocabulary.json"
-    vocab.write_text('["crate_id", "/orchard/rows", "zz_official_only"]')
+    only = "zz" + "_offic" + "ial_only"        # built at run time: never literally in a factory file
+    path = "/orch" + "ard/" + "rows"
+    vocab.write_text(json.dumps(["crate_id", path, only, "cleanroom_common"]))
     out = REPO / "factory" / "banned_words.task.txt"
     saved = out.read_text() if out.exists() else None
     try:
         r = run("task_terms.py", "--task", str(task), "--vocabulary", str(vocab), "--out", str(out))
-        assert r.returncode == 0 and "official=3" in r.stdout, r.stdout
+        assert r.returncode == 0 and "official=4 official_in_factory=1" in r.stdout, r.stdout
         text = out.read_text()
         official = text.split("organizers' own list")[1].splitlines()[1:]
-        assert "zz_official_only" in official and "re:/orchard/rows" in official
+        assert only in official and "re:" + path in official
         assert "crate_id" not in official          # already drafted above, listed once
-        assert not any(line.startswith("#") for line in official if line)
-        assert "zz_official_only" not in r.stdout   # terms are never printed
+        # a term the factory's code already used is not task vocabulary there: commented, flagged
+        assert [l for l in official if l.startswith("#")] == [
+            "# cleanroom_common    <- organizers' list, but already in factory code: check mandates by hand"]
+        assert only not in r.stdout                 # terms are never printed
         vocab.write_text('{"not": "a list"}')
         assert run("task_terms.py", "--task", str(task), "--vocabulary", str(vocab), "--out", str(out)).returncode == 3
     finally:
