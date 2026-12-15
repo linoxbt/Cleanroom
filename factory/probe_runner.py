@@ -65,8 +65,11 @@ def discover(probes_dir: Path) -> dict[str, Probe]:
         text = f.read_bytes().decode("utf-8", errors="replace")
         try:
             h = cc.parse_probe_header(text)
-        except cc.CliError:
+        except cc.NoProbeHeader:
             continue  # helper modules, fixtures and data files carry no header
+        except cc.CliError as exc:
+            # an `id:` line in the wrong form is a probe with a typo, not a helper: never skip it
+            raise cc.CliError(f"{f.relative_to(probes_dir)}: {exc}") from exc
         if h["id"] in out:
             raise cc.CliError(f"duplicate probe id {h['id']} in {f} and {out[h['id']].path}")
         out[h["id"]] = Probe(h["id"], f.resolve(), h.get("requirement", "?"), h.get("class", "?"),

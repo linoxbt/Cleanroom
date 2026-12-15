@@ -52,12 +52,19 @@ _BRACKETS = re.compile(r"[{}\[\]<>]")
 _URL_PATH = re.compile(r"/\w")
 _PROBE_ID = re.compile(r"\b[Pp]-\d+-\d+\b")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-# Quoted literals: "..", `..`, “..”, ‘..’, and '..' when not an apostrophe inside a word.
+# Quoted literals: "..", `..`, “..”, ‘..’, «..», ‹..›, „..“, ‚..‘, 「..」, 『..』, and '..'
+# when not an apostrophe inside a word.
 _QUOTED = [
     re.compile(r'"([^"]*)"'),
     re.compile(r"`([^`]*)`"),
     re.compile(r"“([^”]*)”"),
     re.compile(r"‘([^’]*)’"),
+    re.compile(r"«([^»]*)»"),
+    re.compile(r"‹([^›]*)›"),
+    re.compile(r"„([^“”]*)[“”]"),
+    re.compile(r"‚([^‘’]*)[‘’]"),
+    re.compile(r"「([^」]*)」"),
+    re.compile(r"『([^』]*)』"),
     re.compile(r"(?<!\w)'([^']*)'(?!\w)"),
 ]
 

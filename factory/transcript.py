@@ -169,7 +169,12 @@ def parse_mentions(text: str, names: Iterable[str]) -> list[str]:
 
 def _from_normalised(data: dict) -> Transcript:
     events = []
-    for i, raw in enumerate(data.get("events", [])):
+    raw_events = data.get("events", [])
+    if not isinstance(raw_events, list):
+        raise TranscriptError("events must be a list")
+    for i, raw in enumerate(raw_events):
+        if not isinstance(raw, dict):
+            raise TranscriptError(f"event {i}: not an object")
         kind = raw.get("kind")
         if kind not in ("message", "tool"):
             raise TranscriptError(f"event {i}: kind must be message or tool")
@@ -182,10 +187,37 @@ def _from_normalised(data: dict) -> Transcript:
     return Transcript(events)
 
 
+def _tool_shape(node: dict) -> dict | None:
+    """Known nested tool-call shapes, flattened to {tool, input, output, id}:
+    OpenCode parts ({"type": "tool", "tool": "bash", "state": {"input", "output"}}) and
+    OpenAI-style calls ({"id", "function": {"name", "arguments"}})."""
+    state = node.get("state")
+    if isinstance(node.get("tool"), str) and isinstance(state, dict) and "input" in state:
+        out = state.get("output")
+        if out in (None, "") and isinstance(state.get("metadata"), dict):
+            out = state["metadata"].get("output")
+        return {"tool": node["tool"], "input": state.get("input"), "output": out,
+                "id": node.get("callID") or node.get("id")}
+    fn = node.get("function")
+    if isinstance(fn, dict) and isinstance(fn.get("name"), str) and "arguments" in fn:
+        return {"tool": fn["name"], "input": fn.get("arguments"), "output": node.get("output"),
+                "id": node.get("id")}
+    return None
+
+
 def _walk(node: Any, out: list, counters: dict, parent_sender: str = "") -> None:
     """Collect (kind, node, time, inherited sender). A tool call nested inside a message
     belongs to that message's sender unless it names its own."""
     if isinstance(node, dict):
+        shaped = _tool_shape(node)
+        if shaped is not None:
+            sender_v = _first(node, SENDER_KEYS)[1]
+            shaped.update({k: node[k] for k in SENDER_KEYS + TIME_KEYS if k in node})
+            out.append(("tool", shaped, _first(node, TIME_KEYS)[1], _name_of(sender_v) or parent_sender))
+            return
+        if isinstance(node.get("tool_call_id"), str) and _first(node, TEXT_KEYS)[0]:
+            out.append(("tool_result", node, _first(node, TIME_KEYS)[1], parent_sender))
+            return
         tool_k, tool_v = _first(node, TOOL_KEYS)
         in_k, in_v = _first(node, INPUT_KEYS)
         text_k, text_v = _first(node, TEXT_KEYS)
@@ -206,6 +238,8 @@ def _walk(node: Any, out: list, counters: dict, parent_sender: str = "") -> None
         parent_sender = own or parent_sender
         if _first(node, TYPE_KEYS)[0] is not None and not any(isinstance(v, (dict, list)) for v in node.values()):
             counters["unrecognised"] += 1
+        elif tool_k and isinstance(tool_v, str):
+            counters["unrecognised"] += 1   # names a tool but in no shape this adapter reads
         for v in node.values():
             _walk(v, out, counters, parent_sender)
     elif isinstance(node, list):
@@ -221,8 +255,14 @@ def _from_heuristic(data: Any) -> Transcript:
     if found and all(t is not None for t in times):
         order = sorted(range(len(found)), key=lambda i: times[i])  # stable: ties keep walk order
         found = [found[i] for i in order]
+    # tool results posted separately (OpenAI "role": "tool" messages) join their call
+    results = {n["tool_call_id"]: _stringify(_first(n, TEXT_KEYS)[1]) for k, n, _, _ in found
+               if k == "tool_result"}
+    found = [f for f in found if f[0] != "tool_result"]
     events = []
     for i, (kind, node, ts, inherited) in enumerate(found):
+        if kind == "tool" and node.get("id") in results and not node.get("output"):
+            node = {**node, "output": results.pop(node["id"])}
         sender = _name_of(_first(node, SENDER_KEYS)[1]) or inherited
         extra = {"time": parse_time(ts), "usage": parse_usage(_first(node, USAGE_KEYS)[1])}
         if kind == "tool":
@@ -233,7 +273,7 @@ def _from_heuristic(data: Any) -> Transcript:
         else:
             events.append(Event(index=i, kind="message", sender=sender, text=_first(node, TEXT_KEYS)[1],
                                 mentions=_mention_list(_first(node, MENTION_KEYS)[1]), **extra))
-    return Transcript(events, counters["unrecognised"], "heuristic")
+    return Transcript(events, counters["unrecognised"] + len(results), "heuristic")
 
 
 def load(path: Path, seat_names: Iterable[str] = ()) -> Transcript:

@@ -88,7 +88,7 @@ Never print, cat or echo anything under .keys or {root}/artifacts.
 
 | Step | Command |
 |---|---|
-| Check a draft ticket (stdin) | `bin/fx warden.py check --ticket - --requirements job/requirements.md --fingerprints {root}/artifacts/fp` |
+| Check a draft ticket (stdin) | `bin/fx warden.py check --ticket - --requirements job/requirements.md --fingerprints {root}/artifacts/fp` (post the stamped line it prints as `[TICKET] <stamped line>`) |
 | Verify a stamped ticket | `bin/fx warden.py verify --ticket -` |
 | Serve a handed-off commit | `bin/fx svc.py up --repo {root}/ws-builder --sha <commit> --folder stage-N --port 18080 --advertise-host <address the Examiner can reach>` |
 | Reset / stop / status | `bin/fx svc.py reset --port 18080`, `bin/fx svc.py down --port 18080`, `bin/fx svc.py status --port 18080` |

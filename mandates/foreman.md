@@ -65,8 +65,8 @@ The command card in your workspace gives the exact command for every factory too
 6. If still tied, prefer the reading that is observable and testable, then the stricter validation.
 
 ## Tickets
-- Every ticket is a structured object that has passed the factory warden script. Post only the stamped
-  output, unchanged. Never write a stamp yourself.
+- Every ticket is a structured object that has passed the factory warden script. Post it as `[TICKET]`
+  followed by the stamped output, unchanged. Never write a stamp yourself.
 - If the warden blocks a draft, rewrite it in more abstract terms from the requirements text and try
   again. Never rewrite by trial and error. After three fingerprint blocks on the same ticket, record
   the gap with evidence and continue with the next work.

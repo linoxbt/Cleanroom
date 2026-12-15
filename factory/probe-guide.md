@@ -47,9 +47,12 @@ interpretation: none | <the reading you chose, in one sentence>
 ## Helper files and the sealed set
 - Files under the probe directory that are not probes (fixtures, shared modules) are
   frozen by the sealed commit: the envelope script hashes every one that exists when
-  you commit, and refuses to open if any of them changed.
-- A helper a later probe needs is a new file. Never edit or remove one after a commit.
-- Probe ids have one form: `P-<milestone>-<seq>`. The scripts refuse any other.
+  you commit, and refuses to open if any of them changed or a new one appeared.
+- Notes (`.md` files such as the suite index) and hidden files are not frozen.
+- Put a later milestone's helpers in its own folder, `m<k>/`. Never edit or remove a
+  helper after a commit.
+- Probe ids have one form: `P-<milestone>-<seq>`. A file whose `id:` line has any other
+  form is refused, never skipped.
 
 ## Reports
 - Findings report: first the pass counts for each milestone, then one line per

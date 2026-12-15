@@ -275,8 +275,16 @@ def test_helper_files_are_frozen_by_the_commit(run, suite, toy_server):
     digest = split_commit(run, suite)
     assert json.loads((suite / "envelope" / "m1.commit").read_text())["helpers"] == {
         "fixtures/expected.json": hashlib.sha256(b'{"total": 3}\n').hexdigest()}
-    (fixtures / "later.json").write_text("{}\n")                       # a new helper is fine
+    # review 2, B9: notes, hidden files and a later milestone's own folder may change freely
+    (suite / "probes" / "INDEX.md").write_text("suite index, edited after the commit\n")
+    (suite / "probes" / ".DS_Store").write_bytes(b"x")
+    (suite / "probes" / "m2").mkdir()
+    (suite / "probes" / "m2" / "later.json").write_text("{}\n")
     assert env_cmd(run, suite, "verify", "--milestone", "1", "--expect", digest).returncode == 0
+    (fixtures / "sneaky.json").write_text("{}\n")                     # a new helper beside it is not
+    r = env_cmd(run, suite, "verify", "--milestone", "1", "--expect", digest)
+    assert r.returncode == 1 and "added after the commit" in r.stdout
+    (fixtures / "sneaky.json").unlink()
     (fixtures / "expected.json").write_text('{"total": 4}\n')          # an existing one is not
     assert env_cmd(run, suite, "verify", "--milestone", "1", "--expect", digest).returncode == 1
     r = env_cmd(run, suite, "open", "--milestone", "1", "--expect", digest, "--url", toy_server["url"])
@@ -286,3 +294,14 @@ def test_helper_files_are_frozen_by_the_commit(run, suite, toy_server):
 def test_no_helpers_keeps_the_hash_definition():
     entries = [("P-1-1", b"x")]
     assert cc.sealed_commit_hash(1, 0.3, 1, entries) == cc.sealed_commit_hash(1, 0.3, 1, entries, {})
+
+
+def test_malformed_probe_id_is_refused_not_skipped(tmp_path):
+    import probe_runner
+    probes = tmp_path / "probes"
+    write_probe(probes, "P-2-1", PASSING)
+    (probes / "typo.py").write_text("# id: P-2-1x\n# requirement: R-1\nprint(1)\n")
+    with pytest.raises(cc.CliError, match="typo.py"):
+        probe_runner.discover(probes)
+    (probes / "typo.py").write_text("# a helper module, no header\nX = 1\n")
+    assert list(probe_runner.discover(probes)) == ["P-2-1"]

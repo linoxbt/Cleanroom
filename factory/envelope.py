@@ -21,9 +21,10 @@ split   assigns every probe not yet assigned to an earlier milestone. A probe is
         re-derive the split from the two lists and refuse a hand-edited one, so anyone
         can check the choice from the posted ratio and ids. Re-splitting is allowed
         only until the commit exists.
-        Helper files under --probes (fixtures, shared modules, anything without a probe
-        header) that exist at commit time are hashed too and must not change until the
-        set is opened; helpers added later are new files.
+        Helper files under --probes (fixtures, shared modules: anything without a probe
+        header that is not hidden, cached or a .md note) that exist at commit time are
+        hashed too and must not change until the set is opened. A helper added after the
+        commit is refused unless it sits in a later milestone's folder, m<k>/.
 commit  prints the summary, then the exact [SEALED-HASH] line to post. It refuses to
         run twice for the same milestone.
 open    recomputes the hash from the files, compares it with --expect and with the
@@ -101,24 +102,44 @@ def _sealed_entries(probes: Path, state: Path, m: int, ratio: float, seed: int) 
     return entries
 
 
+def _is_helper(rel: Path) -> bool:
+    """Code and data a probe can use. Hidden files, caches and notes (.md) are not helpers:
+    the suite index and editor droppings may change after a commit without effect."""
+    if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
+        return False
+    return rel.suffix not in (".pyc", ".md")
+
+
 def helper_files(probes: Path) -> dict[str, str]:
-    """sha256 of every file under probes/ that is not itself a probe (fixtures, shared code)."""
+    """sha256 of every helper under probes/: files a probe can use that are not probes."""
     probe_paths = {p.path.resolve() for p in probe_runner.discover(probes).values()}
     out = {}
     for f in sorted(probes.rglob("*")):
-        if not f.is_file() or f.resolve() in probe_paths or "__pycache__" in f.parts or f.suffix == ".pyc":
+        rel = f.relative_to(probes)
+        if not f.is_file() or f.resolve() in probe_paths or not _is_helper(rel):
             continue
-        out[f.relative_to(probes).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+        out[rel.as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
     return out
 
 
-def _helpers_now(probes: Path, recorded: dict[str, str]) -> dict[str, str]:
+def _helpers_now(probes: Path, recorded: dict[str, str], milestone: int) -> dict[str, str]:
     now = {}
     for rel in recorded:
         f = probes / rel
         if not f.is_file():
             raise _Refused(f"helper file {rel} was removed after the commit")
         now[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
+    # A helper that appeared after the commit could change what a sealed probe does. Probes are
+    # not helpers, and a later milestone's helpers live in its own folder (m<k>/, k > milestone),
+    # which no earlier sealed probe can have used.
+    def later(rel: str) -> bool:
+        m = re.fullmatch(r"m(\d+)", rel.split("/", 1)[0])
+        return bool(m) and "/" in rel and int(m.group(1)) > milestone
+
+    added = sorted(r for r in set(helper_files(probes)) - set(recorded) if not later(r))
+    if added:
+        raise _Refused(f"helper file {added[0]} was added after the commit; a later milestone's "
+                       "helpers go in its own folder, m<k>/")
     return now
 
 
@@ -191,12 +212,24 @@ def cmd_commit(args) -> int:
 
 
 def _recompute(args) -> tuple[str, dict]:
+    try:
+        return _recompute_inner(args)
+    except _Refused:
+        raise
+    except cc.CliError as exc:
+        # after a commit, probe files that no longer parse are a change to the sealed set
+        if _p(args.state, args.milestone, "commit").exists():
+            raise _Refused(str(exc)) from exc
+        raise
+
+
+def _recompute_inner(args) -> tuple[str, dict]:
     commit = _load_commit(args.state, args.milestone)
     ratio, seed = float(commit["ratio"]), int(commit["seed"])
     if seed != args.milestone:
         raise _Refused(f"commit seed {seed} is not the milestone number")
     entries = _sealed_entries(args.probes, args.state, args.milestone, ratio, seed)
-    helpers = _helpers_now(args.probes, commit.get("helpers", {}))
+    helpers = _helpers_now(args.probes, commit.get("helpers", {}), args.milestone)
     digest = cc.sealed_commit_hash(args.milestone, ratio, seed, entries, helpers)
     return digest, commit
 

@@ -604,3 +604,67 @@ def test_tamper_rule_catches_changes_in_any_form(role, cmd):
 ])
 def test_key_file_globs_count_as_reading_keys(role, cmd):
     assert any("read key material" in v for v in rule2([tool(role, cmd)])), cmd
+
+
+def test_untagged_tickets_are_checked_too():
+    # Review 2, B8: a stamped ticket posted without the [TICKET] tag still gets the stamp check
+    forged = json.loads(stamped_ticket())
+    forged["observed"] = "Something else entirely."
+    events = clean_events()[:-2] + [msg("Foreman", "@Builder here is the ticket:\n" + json.dumps(forged)),
+                                    clean_events()[-1]]
+    r = run_audit(events)
+    assert any("ticket T-1-1" in v for v in r["violations"]), r["violations"]
+    ok = clean_events()[:-2] + [msg("Foreman", "@Builder " + stamped_ticket()), clean_events()[-1]]
+    assert run_audit(ok, requirements=REQUIREMENTS)["tickets_rechecked"] == 1
+
+
+def test_extract_tickets_finds_tagged_untagged_and_broken():
+    t = stamped_ticket()
+    got = ba.extract_tickets(f"[TICKET] {t}\nalso {t}\nand {{\"a\": 1}} and "
+                             '{"ticket_id": "T-1-2", "ticket_id": "T-1-3"}')
+    assert [g["ticket_id"] if g else None for g in got] == ["T-1-1", "T-1-1", None]
+    assert ba.extract_tickets('[ticket] {"a": 1}') == [{"a": 1}]
+    assert ba.extract_tickets("[TICKET] not json") == [None]
+
+
+def test_opencode_and_openai_tool_shapes_are_read(tmp_path):
+    # Review 2, B10: nested tool parts are events, not silently dropped
+    export = {"messages": [
+        {"author": "lino", "content": "@Foreman JOB\n" + REQUIREMENTS},
+        {"author": "Builder", "content": "@Foreman working", "parts": [
+            {"type": "tool", "tool": "bash", "callID": "c1",
+             "state": {"status": "completed", "input": {"command": "cat /factory/ws-examiner/p"},
+                       "output": "secret probe"}}]},
+        {"author": "Examiner", "content": "@Foreman ok", "tool_calls": [
+            {"id": "call_9", "type": "function",
+             "function": {"name": "bash", "arguments": "{\"command\": \"ls /factory/ws-builder\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_9", "content": "stage-1"},
+        {"author": "Foreman", "content": "x", "odd": {"tool": "bash", "weird": 1}},
+    ]}
+    f = tmp_path / "room.json"
+    f.write_text(json.dumps(export))
+    t = tx.load(f, ["Foreman", "Builder", "Examiner", "lino"])
+    tools = [e for e in t.events if e.kind == "tool"]
+    assert [(e.sender, e.tool) for e in tools] == [("Builder", "bash"), ("Examiner", "bash")]
+    assert "ws-examiner" in tools[0].input and tools[0].output == "secret probe"
+    assert tools[1].output == "stage-1"
+    assert t.unrecognised == 1      # the tool-shaped dict nothing could read is counted, not dropped
+
+
+def test_odd_room_text_is_reported_not_crashed():
+    # Review 2, B11
+    ev = clean_events()
+    ev[0] = msg("lino", "@Foreman JOB\nSealed ratio: 20%\n" + REQUIREMENTS)
+    r = run_audit(ev)
+    assert any("sealed ratio '20%'" in v for v in r["violations"])
+    ev = clean_events()
+    ev[0] = msg("lino", "@Foreman JOB\nSealed ratio: 0.30\n" + REQUIREMENTS)
+    ev.insert(4, msg("Examiner", "@Foreman [SEALED-HASH] milestone=1 sha256=" + "a" * 64 + " ratio=0.2.0"))
+    r = run_audit(ev)
+    assert any("sealed ratio 0.2.0" in v for v in r["violations"])
+
+
+@pytest.mark.parametrize("events", [["not an event"], "not a list", [None]])
+def test_malformed_normalised_events_are_a_clean_error(events):
+    with pytest.raises(tx.TranscriptError):
+        tx._from_normalised({"format": tx.NORMALISED, "events": events})

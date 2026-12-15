@@ -315,6 +315,8 @@ def _fullwidth(text: str) -> str:
     lambda t: t.replace("zebra", "zeb\u200bra"),             # zero-width space inside a word
     lambda t: t.replace("tango", "tan\u00adgo"),             # soft hyphen
     lambda t: t.replace("expect", "ex\u2060pect"),           # word joiner
+    lambda t: " ".join(w[:1] + "\u034f" + w[1:] for w in t.split()),   # review 2: grapheme joiner
+    lambda t: " ".join(w[:1] + "\ufe0f" + w[1:] for w in t.split()),   # review 2: variation selector
 ])
 def test_unicode_tricks_do_not_hide_a_leak(fps, trick):
     # M2: the fold turns these back into the tokens the fingerprints were taken from
@@ -357,3 +359,20 @@ def test_ascii_text_is_unchanged_by_the_fold():
     s = "R-1.1 Every write request carries a retry key."
     assert cc.fold(s) == s and cc.tokens(s) == ["r", "1", "1", "every", "write", "request", "carries", "a",
                                                   "retry", "key"]
+
+
+@pytest.mark.parametrize("pid", ["P\u20101\u20103", "P\u20111\u20113", "P\u22121\u22123", "P\u20131\u20133"])
+def test_probe_ids_with_unicode_dashes_are_caught(fps, pid):
+    # review 2, L2: any dash folds to "-", so the probe-id rule sees the id
+    assert rule_of(draft(observed=f"Probe {pid} failed on the batch."), fps)[0] == "3"
+
+
+@pytest.mark.parametrize("quoted", ["«zebra»", "‹zebra›", "„zebra“", "「zebra」", "『zebra』"])
+def test_other_quote_styles_are_literals_too(fps, quoted):
+    # review 2: a literal in any quote style must come from the requirements
+    assert rule_of(draft(observed=f"The reply was {quoted} for the batch."), fps)[0] == "3"
+
+
+def test_fold_keeps_ascii_and_composed_letters():
+    assert cc.fold("plain ASCII - text") == "plain ASCII - text"
+    assert cc.fold("cafe\u0301") == "café"

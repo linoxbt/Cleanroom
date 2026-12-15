@@ -123,15 +123,27 @@ def normalize_ws(text: str) -> str:
     return _WS.sub(" ", text).strip()
 
 
-def fold(text: str) -> str:
-    """Compatibility-normalise (NFKC) and drop invisible format characters (Unicode Cf).
+_DASHES = {"\u2212": "-", "\u2043": "-", "\ufe63": "-", "\uff0d": "-"}
 
-    Fullwidth and other look-alike forms become their ASCII forms, and zero-width
-    characters no longer split a word, so neither can slip text past a fingerprint
-    or a rule. ASCII text is unchanged, which keeps every fixed vector valid.
+
+def fold(text: str) -> str:
+    """Compatibility-normalise (NFKC), drop invisible characters, and unify dashes.
+
+    Fullwidth and other look-alike forms become their ASCII forms; format characters
+    (Unicode Cf: zero-width spaces, joiners) and combining marks left after NFKC (Mn:
+    the grapheme joiner, variation selectors) are dropped, so none can split a word;
+    every dash (Unicode Pd, the minus sign) becomes "-", so `P‐1‐3` reads as `P-1-3`.
+    Neither can slip text past a fingerprint or a rule. ASCII text is unchanged, which
+    keeps every fixed vector valid.
     """
     text = unicodedata.normalize("NFKC", text)
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    out = []
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if cat in ("Cf", "Mn"):
+            continue
+        out.append("-" if cat == "Pd" else _DASHES.get(ch, ch))
+    return "".join(out)
 
 
 def tokens(text: str) -> list[str]:
@@ -301,10 +313,16 @@ def parse_probe_header(text: str) -> dict[str, str]:
         m = _HEADER_LINE.match(line)
         if m and m.group(1) not in header:
             header[m.group(1)] = m.group(2)
-    pid = header.get("id", "")
+    if "id" not in header:
+        raise NoProbeHeader("no probe header (no `id:` line)")
+    pid = header["id"]
     if not PROBE_ID.match(pid):
         raise CliError(f"probe header has no valid id (got {pid!r})")
     return header
+
+
+class NoProbeHeader(CliError):
+    """A file under the probe directory with no `id:` line: a helper, fixture or index."""
 
 
 def iter_probe_files(probes_dir: Path) -> list[Path]:
