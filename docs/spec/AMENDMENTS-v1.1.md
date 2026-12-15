@@ -455,7 +455,7 @@ Operating parameters
 
 ---
 
-## Official kickoff kit reconciliation (AM-19 to AM-28, Dec 14)
+## Official kickoff kit reconciliation (AM-19 to AM-29, Dec 14)
 
 The organizers published the kickoff kit at kick-off: `band-ai/starfield-buildathon-2026`, commit
 `4c87496` (2026-12-14), with `docs/participant-guide.md`, which calls itself "the authoritative
@@ -475,8 +475,7 @@ disagree, **the guide wins**. The task material itself stays outside this repo.
 | AM-27 | `harness check` scans mandates against the track's `vocabulary.json`, "identical to the list the organizers audit against". | Task nouns drafted by `task_terms.py` only. | `factory/banned_words.task.txt` (gitignored) = the `task_terms.py` draft + every `vocabulary.json` term. The mandates lint clean against it. `task_terms.py` now drops punctuation-only quoted fragments. |
 | AM-28 | Standing instructions from outside the room (a global `CLAUDE.md`/`AGENTS.md`, skills) count as mandate; memory from practice runs is human input. | Partly covered (skill tool denied). | Day 0: set `OPENCODE_DISABLE_CLAUDE_CODE=1`, no global AGENTS.md, empty OpenCode sessions for R1 (`--fresh`, fresh room). |
 
-Not changed, still open: the submission licence. The kit is Apache 2.0; the event page says
-submissions must be "MIT-compliant". The spec's MIT choice for the submission repo stands.
+| AM-29 | The event asks for MIT-compliant submissions; the spec makes the submission repo MIT. | The seed copied this repo's Apache 2.0 `LICENSE` as-is, so `package_check.py` failed on every seed. | `SEED_MANIFEST` maps `docs/templates/LICENSE.MIT` to `LICENSE`. This factory repo stays Apache 2.0, the kit's licence. Test: `test_seed_export_from_this_repo`. |
 
 Gate map, before submitting (R2):
 

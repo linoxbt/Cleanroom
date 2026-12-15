@@ -31,7 +31,7 @@ repo clone at `~/submission` (S below).
 
 ## R1: Submitted run (after Mon Dec 14, 17:00 UTC only)
 
-**Starfield x BAND (Dec 14 kit, AM-19 to AM-28).** The task is the kit's four stage files. The
+**Starfield x BAND (Dec 14 kit, AM-19 to AM-29).** The task is the kit's four stage files. The
 banned list is the `task_terms.py` draft plus every term in the track's `vocabulary.json`; the
 dispatch names the stage files instead of pasting them:
 ```bash
@@ -67,8 +67,8 @@ cd F && python3 -m pytest && python3 factory/lint_mandates.py mandates/*.md \
     --banned factory/banned_words.txt --banned factory/banned_words.task.txt && git tag factory-v1.0 && git push --tags
 ```
 
-1. **Fresh repo.** Create a new public GitHub repo with an MIT licence (see the licence note at the
-   end). Seed it from the tag, then push:
+1. **Fresh repo.** Create a new, empty public GitHub repo: no README, no licence, no `.gitignore`
+   (the seed brings all three; see the licence note at the end). Seed it from the tag, then push:
    ```bash
    python3 F/factory/seed_export.py --src F --ref factory-v1.0 --out ~/submission \
        --banned-task F/factory/banned_words.task.txt --init-git
@@ -164,7 +164,7 @@ other document). Report milestones claimed, time and cost next to R1.
 
 ## Licence note
 
-The spec (R1 step 1, AM-05) says the submission repo is MIT. This factory repo's `LICENSE` is
-currently Apache 2.0, and `SEED_MANIFEST` copies it into the seed as-is. Decide before Dec 18:
-change this repo's licence, or replace `LICENSE` in the submission repo by hand after seeding.
-`package_check.py` expects MIT unless you pass `--licence Apache-2.0`.
+The spec (R1 step 1, AM-05) says the submission repo is MIT, and the event asks for MIT-compliant
+submissions. This factory repo stays Apache 2.0, the kit's licence. `SEED_MANIFEST` maps
+`docs/templates/LICENSE.MIT` to the submission's `LICENSE` (AM-29), so every seed is MIT and
+`package_check.py` passes with its default `--licence MIT`.

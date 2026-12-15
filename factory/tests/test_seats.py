@@ -375,6 +375,8 @@ def test_seed_export_from_this_repo(run, tmp_path):
     assert r.stdout.startswith("SEED OK")
     assert (out / "README.md").is_file() and (out / "factory" / "warden.py").is_file()
     assert (out / "mandates" / "examiner.md").is_file()
+    # the submission is MIT (spec R1, AM-29) though this repo is Apache 2.0
+    assert (out / "LICENSE").read_text().startswith("MIT License")
     assert not (out / "docs" / "spec").exists()  # strategy stays in the factory repo
     assert not any(p.name.startswith("stage-") for p in out.rglob("*"))
     assert git(out, "rev-list", "--count", "HEAD") == "1"

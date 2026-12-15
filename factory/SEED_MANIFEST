@@ -2,7 +2,7 @@
 # One entry per line: a path (file or directory) relative to the factory repo root,
 # optionally "<source> -> <destination>". Directories are copied recursively.
 # factory/seed_export.py (phase 5) reads this file; it never copies gitignored files.
-LICENSE
+docs/templates/LICENSE.MIT -> LICENSE
 .gitignore
 pytest.ini
 mandates/
