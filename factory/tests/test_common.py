@@ -171,3 +171,13 @@ def test_mirror_refuses_a_linked_worktree_common_dir(tmp_path):
     with pytest.raises(cc.CliError):
         with cc.repo_mirror(repo):
             pass
+
+
+def test_flags_are_never_abbreviated():
+    # Review 5, finding 3: `--ur` for `--url` would hide a flag from the audit
+    p = cc.Parser(prog="x")
+    p.add_argument("--url")
+    with pytest.raises(SystemExit) as exc:
+        p.parse_args(["--ur", "u"])
+    assert exc.value.code == cc.EXIT_USAGE
+    assert p.parse_args(["--url", "u"]).url == "u"

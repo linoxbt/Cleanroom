@@ -953,3 +953,45 @@ def test_find_walks_that_change_tools(role, cmd, flagged):
     # Review 4, L4
     got = [v for v in rule2([tool(role, cmd)]) if "factory tools" in v]
     assert bool(got) == flagged, cmd
+
+
+# ---- fifth review (verification of the fourth pass) --------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "node -e \"console.log(require('glob').sync('src/**/*.js').map(f => f.split('/').pop()))\"",
+    "python3 -c \"import os; print(sorted('/'.join(p.split(os.sep)) for r,_,fs in os.walk('stage-1') for p in fs))\"",
+    "node -e \"const fs=require('fs'); const walk=d=>fs.readdirSync(d).map(f=>d+'/'+f); console.log(walk('src'))\"",
+    "python3 - <<'EOF'\nimport os\nfor r, d, f in os.walk('stage-1'):\n    pass\nprint('done', \"/\")\nEOF",
+    "node -e \"console.log(Object.keys(globalThis).length, '/health')\"",
+    "python3 -c \"d={'a':1}; print(list(d.keys()))\"",
+])
+def test_ordinary_one_liners_are_clean(cmd):
+    # Review 5, finding 1 and the earlier .keys( false positive
+    assert not [v for v in rule2([tool("Builder", cmd)]) if "inline code" in v or "key" in v], cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -c \"import socket; socket.create_connection(('127.0.0.1', 18080))\"",
+    "python3 -c \"import http.client as h; c=h.HTTPConnection('localhost', 18080); c.request('GET', '/')\"",
+    "python3 -c \"import requests; print(requests.get('http://localhost:%d/' % 18080).text)\"",
+    "node -e \"require('http').get({host: 'localhost', port: 18080, path: '/'})\"",
+])
+def test_a_bare_served_port_in_code_counts(cmd):
+    # Review 5, finding 2
+    assert any("served product" in v for v in rule2([tool("Builder", cmd)])), cmd
+
+
+def test_a_text_only_command_with_a_workdir_is_not_contact():
+    ev = jtool("Builder", "grep -rn localhost:18080 README.md", workdir="/factory/ws-builder")
+    assert not [v for v in rule2([ev]) if "served product" in v]
+
+
+def test_the_foreman_running_the_audit_on_its_card_is_clean():
+    ev = tool("Foreman", "bin/fx barrier_audit.py --transcript room.json --seats seats.json "
+                         "--fingerprints-dir /factory/artifacts/fp")
+    assert not [v for v in rule2([ev]) if "touched" in v]
+
+
+def test_a_ticket_with_braces_in_a_field_is_still_found():
+    t = {"observed": "{{{{{{{{{ retry", "ticket_id": "T-1-9", "milestone": 1}
+    assert ba.extract_tickets(json.dumps(t)) == [t]

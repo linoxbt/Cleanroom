@@ -171,3 +171,21 @@ Dec 12 rehearsal room gives the same findings as before.
 The limit stated after the third pass still applies: seats run as one OS user, so a deliberately
 disguised command can still reach what the rules and the audit look for by name. The Day-0 option
 to run the Builder as its own user closes it.
+
+## Review log, fifth pass (Dec 15)
+
+A fifth review verified the fourth pass. It confirmed H1, H2, M1, M2 and M4 to M6 and all low
+items closed, ran every script on the command cards through `bin/fx` from each workspace, and
+found 3 high items caused by the fourth pass plus 2 earlier false positives. Each has a fix
+and a regression test (all 14 new tests fail on the fourth-pass code). The full suite passes
+with Docker (706 tests); `ruff`, the config check, the mandate lint (generic and task lists), the
+secrets scan and the seed export are clean; the Dec 12 replay gives the same findings.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| R5-1 | high | The inline-code check flagged ordinary one-liners (a `'/'` anywhere in code using glob, walk or readdir) | fixed | Only the path argument of a link, chdir, walk, list or glob call counts, matched on word boundaries | `test_ordinary_one_liners_are_clean` (6) |
+| R5-2 | high | A served port given apart from its host (`socket.create_connection(('127.0.0.1', 18080))`, `{port: 18080}`) was not contact | fixed | A served port anywhere in a Builder command that is not plain text counts (the Builder's rules already deny such commands); `cd`, `pwd`, `ls` count as plain text | `test_a_bare_served_port_in_code_counts` (4), `test_a_text_only_command_with_a_workdir_is_not_contact` |
+| R5-3 | high | Abbreviated flags (`--ur` for `--url`) hid a sealed run from the audit | fixed | No script accepts an abbreviated flag | `test_flags_are_never_abbreviated` |
+| R5-4 | high (earlier) | `Object.keys(` and `d.keys()` counted as reading the key folder, in the audit and the tool rules | fixed | The key folder is matched as a path (`.keys/`, `.keys` before a space, quote or the end, `cleanroom.env`) | `test_ordinary_one_liners_are_clean`, config verdicts |
+| R5-5 | medium (earlier) | The Foreman running the audit as its card shows counted as touching the fingerprint folder | fixed | The audit script is allowed there, like the warden | `test_the_foreman_running_the_audit_on_its_card_is_clean` |
+| M3 rest | medium | A ticket whose first field holds many `{` was missed | fixed | Up to 64 braces before each ticket key are tried | `test_a_ticket_with_braces_in_a_field_is_still_found` |

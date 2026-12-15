@@ -56,7 +56,10 @@ def walls(*dirs: str) -> list[Rule]:
 
 
 SECRETS: list[Rule] = [(t, "*.keys*", "deny") for t in PATH_TOOLS] + [
-    ("bash", "*.keys*", "deny"), ("bash", "printenv *", "deny"), ("bash", "env", "deny"),
+    # the key folder by path (`.keys/`, `.keys` at the end or before a space or quote), not
+    # `Object.keys(` or `d.keys()` in inline code
+    ("bash", "*.keys/*", "deny"), ("bash", "*.keys", "deny"), ("bash", "*.keys *", "deny"),
+    ("bash", "*.keys'*", "deny"), ("bash", "*.keys\"*", "deny"), ("bash", "*cleanroom.env*", "deny"), ("bash", "printenv *", "deny"), ("bash", "env", "deny"),
     ("bash", "set", "deny"), ("bash", "*$FP_SALT*", "deny"), ("bash", "*$WARDEN_KEY*", "deny"),
     ("bash", "*/proc/*/environ*", "deny")]
 def tools_frozen(*dirs: str) -> list[Rule]:
@@ -152,7 +155,7 @@ def claude(role: str) -> dict:
                     "Bash(xxd *)", "Bash(od *)", "Bash(hexdump *)"], ["/factory/ws-builder"]),
     }[role]
     deny = deny + ["WebFetch", "WebSearch", "Read(**/.keys/**)", "Edit(**/.keys/**)",
-                   "Bash(printenv *)", "Bash(env)", "Bash(*.keys*)"]
+                   "Bash(printenv *)", "Bash(env)"]
     # every shell deny of the OpenCode rules (names, links, ports, loader variables ...) and every
     # edit deny on the seat's own tools, so the fallback harness has the same walls
     deny += [f"Bash({pat})" for tool, pat, eff in RULES[role] if tool == "bash" and eff == "deny"]

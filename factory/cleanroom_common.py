@@ -62,6 +62,12 @@ class Parser(argparse.ArgumentParser):
     Exit 2 means BLOCK for the warden. A mistyped flag must never look like one.
     """
 
+    def __init__(self, *args, **kwargs):
+        # No abbreviated flags (`--ur` for `--url`): the audit reads commands by their flags,
+        # so every script accepts each flag only as it is spelled on the command cards.
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def error(self, message: str) -> NoReturn:  # pragma: no cover - exercised via CLI tests
         self.print_usage(sys.stderr)
         print(f"{self.prog}: USAGE {message}", file=sys.stderr)

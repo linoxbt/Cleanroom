@@ -89,6 +89,8 @@ CASES = {
         ("shell", "node -e \"require('fs').symlinkSync('/factory','f')\"", "deny"),
         ("shell", "curl -s http://172.31.250.2:8000/", "deny"),
         ("shell", "npm install && npm test", "allow"),
+        ("shell", "node -e \"console.log(Object.keys(require('./package.json')))\"", "allow"),  # review 5
+        ("shell", "ls .keys", "deny"),
         ("shell", "git log --oneline -5", "allow"),
     ],
     "examiner": [
