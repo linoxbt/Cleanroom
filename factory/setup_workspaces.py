@@ -34,12 +34,10 @@ Exit codes: 0 ok, 1 a step failed, 3 usage/IO error.
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 from pathlib import Path

@@ -139,7 +139,7 @@ def split_messages(text: str, names: list[str]) -> list[str]:
     if len(cuts) < 2:
         return [text]
     cuts[0] = 0
-    return [text[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(text)]) if text[a:b].strip()]
+    return [text[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(text)], strict=True) if text[a:b].strip()]
 
 
 class Room:

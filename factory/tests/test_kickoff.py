@@ -132,7 +132,7 @@ def test_milestone_parsing(spec, ok):
     if ok:
         assert md.parse_milestones(spec)
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(md.cc.CliError):
             md.parse_milestones(spec)
 
 

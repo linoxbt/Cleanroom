@@ -321,8 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     prices = cc.load_json_file(args.prices) if args.prices else {}
     try:
         claimed = sorted({int(x) for x in args.claimed.split(",") if x.strip()})
-    except ValueError:
-        raise cc.CliError("--claimed must be comma-separated milestone numbers")
+    except ValueError as exc:
+        raise cc.CliError("--claimed must be comma-separated milestone numbers") from exc
     try:
         t = tx.load(args.transcript, seats.names)
     except tx.TranscriptError as exc:

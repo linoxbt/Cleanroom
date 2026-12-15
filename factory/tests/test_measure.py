@@ -214,7 +214,7 @@ def test_mutate_apply_is_one_edit_and_still_parses(folder, tmp_path):
         dest = tmp_path / f"m{i}"
         diff = mutate.apply(folder, dest, site)
         before, after = SRC.splitlines(), (dest / "app.py").read_text().splitlines()
-        changed = [n for n, (a, b) in enumerate(zip(before, after), 1) if a != b]
+        changed = [n for n, (a, b) in enumerate(zip(before, after, strict=True), 1) if a != b]
         assert changed == [site.line], site
         body = [l for l in diff.splitlines() if not l.startswith(("---", "+++", "@@"))]
         assert [l[0] for l in body] == ["-", "+"], diff

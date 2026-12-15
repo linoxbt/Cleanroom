@@ -247,13 +247,13 @@ def run(args) -> int:
     for mid, site, status, failed, _ in results:
         print(f"{mid} | {status} | {site.operator} | {site.file}:{site.line}"
               + (f" | killed by {len(failed)}" if failed else ""))
-    report = [f"# Mutation report", "", f"Kill rate {rate}; {stillborn} stillborn; "
+    report = ["# Mutation report", "", f"Kill rate {rate}; {stillborn} stillborn; "
               f"{len(passed)} baseline-passing probes; seed {args.seed}.", "",
               "| Mutant | Result | Operator | Site | Killing probes |", "|---|---|---|---|---|"]
     report += [f"| {mid} | {status} | {site.operator} | {site.file}:{site.line} | {', '.join(failed) or '-'} |"
                for mid, site, status, failed, _ in results]
     report += ["", "## Survivors (review: a gap, or an equivalent mutant)", ""]
-    for mid, site, status, _, diff in results:
+    for mid, _site, status, _, diff in results:
         if status == "survived":
             report += [f"### {mid}", "", "```diff", diff.rstrip("\n"), "```", ""]
     (out / "report.md").write_text("\n".join(report) + "\n")

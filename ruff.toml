@@ -1,0 +1,6 @@
+# Static checks run in CI: real-bug classes only (pyflakes, syntax, bugbear, pylint errors).
+target-version = "py311"
+extend-exclude = ["**/__pycache__"]
+
+[lint]
+select = ["F", "E9", "B", "PLE"]

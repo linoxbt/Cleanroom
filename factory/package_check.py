@@ -29,7 +29,6 @@ from pathlib import Path
 
 import cleanroom_common as cc
 import lint_mandates
-import secrets_scan
 
 HERE = Path(__file__).resolve().parent
 REQUIRED = ["README.md", "FACTORY.md", "LICENSE", "room.json", "usage.json", "mandates/foreman.md", "mandates/builder.md",

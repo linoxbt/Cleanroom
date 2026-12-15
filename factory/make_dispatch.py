@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import re
 import sys
 from pathlib import Path
@@ -85,7 +86,7 @@ def parse_milestones(spec: str) -> list[int]:
         ms = [int(x) for x in spec.split(",") if x.strip()]
     except ValueError as exc:
         raise cc.CliError(f"--milestones takes numbers like 1,2,3 (got {spec!r})") from exc
-    if not ms or ms[0] < 1 or any(b <= a for a, b in zip(ms, ms[1:])):
+    if not ms or ms[0] < 1 or any(b <= a for a, b in itertools.pairwise(ms)):
         raise cc.CliError(f"--milestones must be positive and ascending (got {spec!r})")
     return ms
 
