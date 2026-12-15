@@ -207,7 +207,8 @@ def test_heuristic_band_like_export(tmp_path):
     t = tx.load(p, ["Foreman", "Builder", "Examiner", "lino"])
     assert t.source_format == "heuristic"
     assert [e.kind for e in t.events] == ["message", "tool", "message"]  # sorted by created_at
-    assert t.events[0].mentions == ["Foreman"] and t.events[1].sender == ""
+    # H2: a tool call nested in a message belongs to that message's sender
+    assert t.events[0].mentions == ["Foreman"] and t.events[1].sender == "Builder"
     assert t.unrecognised == 1
 
 
@@ -303,3 +304,84 @@ def test_listing_the_factory_root_is_not_a_breach_but_walking_it_is():
                 if v.startswith("rule2")]
     walk = tool("Examiner", "find /factory -maxdepth 2 -type d -name 'stage-*'")
     assert any("examiner walked /factory" in v for v in run_audit(clean_events() + [walk])["violations"])
+
+
+# ---- independent review findings H1 and H2 -----------------------------------
+
+def rule2(events):
+    return [v for v in run_audit(clean_events() + events)["violations"] if v.startswith("rule2")]
+
+
+def test_builder_tool_output_that_echoes_probe_traffic_is_a_leak():
+    # H1: a product that logs requests, read back by the Builder through any tool
+    echo = tool("Builder", "curl -s 127.0.0.1:18080/debug/log", "GET /x body: " + PROBE_TEXT)
+    r = run_audit(clean_events() + [echo])
+    assert r["leaks"] == 1 and any("builder tool event matches" in v for v in r["violations"])
+    # a chance overlap of one or two grams (shared idioms) is not a leak
+    few = " ".join(PROBE_TEXT.split()[:5])
+    assert run_audit(clean_events() + [tool("Builder", "cat notes.txt", few)])["leaks"] == 0
+    # the threshold is a parameter
+    t = tx._from_normalised({"format": tx.NORMALISED, "events": clean_events() + [
+        tool("Builder", "cat notes.txt", few)]})
+    seats = ba.Seats(SEATS, "/factory")
+    fps = cc.fingerprint_digests(SALT, PROBE_TEXT, cc.gram_set(REQUIREMENTS))
+    assert ba.audit(t, seats, fps, SALT, KEY, 1, None, "/factory", tool_leak_min=1)["leaks"] == 1
+
+
+def test_nested_tool_call_in_a_band_like_export_is_attributed_and_flagged(tmp_path):
+    export = {"items": [
+        {"type": "message", "author": {"name": "lino"}, "content": "@Foreman JOB\n" + REQUIREMENTS},
+        {"type": "message", "author": {"displayName": "Builder"}, "content": "@Foreman working",
+         "tool_calls": [{"tool_name": "bash", "arguments": {"command": "cat /factory/ws-examiner/x"},
+                         "output": ""}]},
+    ]}
+    p = tmp_path / "room.json"
+    p.write_text(json.dumps(export))
+    seats = ba.Seats(SEATS, "/factory")
+    t = tx.load(p, seats.names)
+    for e in t.events:
+        if e.kind == "message" and not e.mentions:
+            e.mentions = tx.parse_mentions(e.text, seats.names)
+    r = ba.audit(t, seats, set(), SALT, KEY, 1, None, "/factory")
+    assert r["fs"]["builder"] == 1 and any("builder touched /factory/ws-examiner" in v for v in r["violations"])
+
+
+def test_tool_call_by_no_known_seat_is_a_violation():
+    assert any("no known seat" in v for v in rule2([tool("", "cat /etc/hostname")]))
+    assert any("no known seat" in v for v in rule2([tool("Ghost", "ls")]))
+
+
+@pytest.mark.parametrize("command", [
+    "cd /factory && cat ws-examiner/probes/p1.py",
+    "cd .. && cat ws-examiner/probes/p1.py",
+    "cd /factory; cd ws-examiner && cat probes/p1.py",
+    "cd /factory && ls ws-examiner",
+    "cat /fac*/ws-examiner/probes/*",
+    "ls /factory/ws-ex*/probes",
+    "cat /*/ws-e?aminer/envelope/m1.sealed",
+    "cat /factory/ws-foreman/.k*/cleanroom.env",
+])
+def test_builder_reaches_by_relative_path_or_glob(command):
+    assert rule2([tool("Builder", command)]), command
+
+
+@pytest.mark.parametrize("command", [
+    "cd stage-1 && cat app/main.py",
+    "cd /factory/ws-builder && ls stage-1/*.py",
+    "ls /tmp/*.txt && cat ./design/TEMPLATE.md",
+    "git commit -m 'stage-1: first cut of the api/handlers'",
+    "cd ~ && cat notes/today.md",
+    "curl -s http://127.0.0.1:18080/a/b",
+])
+def test_builder_ordinary_relative_paths_and_globs_are_clean(command):
+    assert rule2([tool("Builder", command)]) == [], command
+
+
+def test_path_taking_tools_walk_from_their_path():
+    grep = {"kind": "tool", "sender": "Builder", "tool": "grep",
+            "input": json.dumps({"pattern": "expect", "path": "/factory"}), "output": ""}
+    assert any("walked /factory" in v for v in rule2([grep]))
+    own = dict(grep, input=json.dumps({"pattern": "def", "path": "/factory/ws-builder/stage-1"}))
+    assert rule2([own]) == []
+    glob_tool = dict(grep, tool="glob", input=json.dumps({"pattern": "**/*.py", "path": "/"}))
+    assert any("walked /" in v for v in rule2([glob_tool]))

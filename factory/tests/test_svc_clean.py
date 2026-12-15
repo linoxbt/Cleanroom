@@ -86,6 +86,21 @@ def test_product_reachable_and_serves_mapping_recorded(served):
     assert serves[0]["serve_id"] == "s001" and serves[0]["commit"] == served["sha"]
 
 
+def test_served_product_has_no_outbound_route(served):
+    """H1: the product answers on the host, but cannot send anything out (no fetch, no exfiltration)."""
+    name = subprocess.run(["docker", "ps", "--filter", "label=cleanroom=svc", "--filter", "publish=18480",
+                           "--format", "{{.Names}}"], capture_output=True, text=True).stdout.split()
+    assert len(name) == 1, name
+    nets = subprocess.run(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", name[0]],
+                          capture_output=True, text=True).stdout
+    assert list(json.loads(nets)) == ["cleanroom-serve"]
+    probe = ("import socket\ns = socket.socket(); s.settimeout(3)\n"
+             "try:\n    s.connect(('1.1.1.1', 443)); print('OPEN')\nexcept OSError:\n    print('BLOCKED')")
+    out = subprocess.run(["docker", "exec", name[0], "python", "-c", probe], capture_output=True, text=True)
+    assert out.stdout.strip() == "BLOCKED", out.stdout + out.stderr
+    assert _get("http://127.0.0.1:18480/") == "toy"          # still served on the host
+
+
 def test_control_reset_restarts_from_clean_state(served):
     base = "http://127.0.0.1:18480"
     _post(base + "/bump")

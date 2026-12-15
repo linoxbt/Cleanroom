@@ -182,7 +182,9 @@ def _from_normalised(data: dict) -> Transcript:
     return Transcript(events)
 
 
-def _walk(node: Any, out: list, counters: dict) -> None:
+def _walk(node: Any, out: list, counters: dict, parent_sender: str = "") -> None:
+    """Collect (kind, node, time, inherited sender). A tool call nested inside a message
+    belongs to that message's sender unless it names its own."""
     if isinstance(node, dict):
         tool_k, tool_v = _first(node, TOOL_KEYS)
         in_k, in_v = _first(node, INPUT_KEYS)
@@ -190,35 +192,38 @@ def _walk(node: Any, out: list, counters: dict) -> None:
         sender_k, sender_v = _first(node, SENDER_KEYS)
         ts = _first(node, TIME_KEYS)[1]
         if tool_k and in_k:
-            out.append(("tool", node, ts))
+            out.append(("tool", node, ts, parent_sender))
             return
         if text_k and sender_k and isinstance(text_v, str):
-            out.append(("message", node, ts))
+            out.append(("message", node, ts, parent_sender))
             # tool events can be nested inside messages
+            own = _name_of(sender_v) or parent_sender
             for k, v in node.items():
                 if k not in (text_k, sender_k):
-                    _walk(v, out, counters)
+                    _walk(v, out, counters, own)
             return
+        own = _name_of(sender_v) if sender_k else ""
+        parent_sender = own or parent_sender
         if _first(node, TYPE_KEYS)[0] is not None and not any(isinstance(v, (dict, list)) for v in node.values()):
             counters["unrecognised"] += 1
         for v in node.values():
-            _walk(v, out, counters)
+            _walk(v, out, counters, parent_sender)
     elif isinstance(node, list):
         for v in node:
-            _walk(v, out, counters)
+            _walk(v, out, counters, parent_sender)
 
 
 def _from_heuristic(data: Any) -> Transcript:
     found: list = []
     counters = {"unrecognised": 0}
     _walk(data, found, counters)
-    times = [parse_time(ts) for _, _, ts in found]
+    times = [parse_time(ts) for _, _, ts, _ in found]
     if found and all(t is not None for t in times):
         order = sorted(range(len(found)), key=lambda i: times[i])  # stable: ties keep walk order
         found = [found[i] for i in order]
     events = []
-    for i, (kind, node, ts) in enumerate(found):
-        sender = _name_of(_first(node, SENDER_KEYS)[1])
+    for i, (kind, node, ts, inherited) in enumerate(found):
+        sender = _name_of(_first(node, SENDER_KEYS)[1]) or inherited
         extra = {"time": parse_time(ts), "usage": parse_usage(_first(node, USAGE_KEYS)[1])}
         if kind == "tool":
             events.append(Event(index=i, kind="tool", sender=sender,

@@ -13,7 +13,10 @@ Spec §7, §9, AM-10, AM-15. Runs in the Foreman's workspace, which has Docker.
     svc.py status --port 18080 [--state-dir logs]
 
 `up` builds exactly the committed folder (git archive, never the working tree)
-with `docker build --no-cache`. It runs the image with the spec's limits and
+with `docker build --no-cache`. It runs the image with the spec's limits on the
+`cleanroom-serve` network, a bridge with IP masquerading off: the published port
+still answers on the host, but the product has no outbound route, so it can
+neither fetch at run time nor send what it is asked to anyone. It then
 waits until the product answers HTTP. It then starts a small control listener
 whose only job is `POST /<token>/reset`, which restarts the product from a clean
 container (AM-10).
@@ -151,9 +154,28 @@ def export_commit_folder(repo: Path, sha: str, folder: str, dest: Path) -> Path:
 # --------------------------------------------------------------- run / reset
 
 
+SERVE_NETWORK = "cleanroom-serve"
+_NO_EGRESS = "com.docker.network.bridge.enable_ip_masquerade"
+
+
+def ensure_serve_network(log: Path | None = None) -> str:
+    """The serve network: host port publishing works, outbound traffic has no route."""
+    p = subprocess.run(["docker", "network", "inspect", "-f", "{{json .Options}}", SERVE_NETWORK],
+                       capture_output=True, text=True)
+    if p.returncode == 0:
+        opts = json.loads(p.stdout or "{}") or {}
+        if opts.get(_NO_EGRESS) == "false":
+            return SERVE_NETWORK
+        raise _Failed(f"network {SERVE_NETWORK} exists but allows outbound traffic; remove it and retry")
+    _run(["docker", "network", "create", "--label", "cleanroom=svc", "-o", f"{_NO_EGRESS}=false",
+          SERVE_NETWORK], log)
+    return SERVE_NETWORK
+
+
 def run_container(st: dict, log: Path) -> None:
     subprocess.run(["docker", "rm", "-f", st["container"]], capture_output=True)
     cmd = ["docker", "run", "-d", "--rm", "--name", st["container"],
+           "--network", ensure_serve_network(log),
            "-p", f"{st['bind']}:{st['port']}:{st['container_port']}",
            "--cpus", str(st["cpus"]), "--memory", st["memory"], "--label", "cleanroom=svc",
            st["image"]]
