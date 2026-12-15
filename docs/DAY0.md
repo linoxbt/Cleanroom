@@ -54,6 +54,13 @@ Everything below runs on the build machine. Commands assume this factory repo is
   connections), then re-run the serve test in `factory/tests/test_svc_clean.py`. If the name
   resolves, note it: reading anything sent that way needs a DNS server on the internet that the
   Builder controls. Record both results in `factory/READY.md`.
+- [ ] Optional, strongest wall (review 3). The rules and the audit match command text, and every
+  seat runs as you, so a seat that disguises a path or a key read can still reach it. If BAND can
+  start the Builder seat under another OS user (or in its own sandbox), do it: create a user for it
+  (`sudo useradd -m cr-builder`), give it `ws-builder` (`sudo chown -R cr-builder:$(id -gn) /factory/ws-builder && sudo chmod -R g+rX /factory/ws-builder`,
+  so the Foreman can still read it), and leave `ws-foreman`, `ws-examiner` and `artifacts` yours
+  at 0700. Then `sudo -u cr-builder cat /factory/ws-examiner/COMMANDS.md` must fail. Record
+  whether you could do this in FACTORY.md; without it, say the walls are rules plus audit.
 
 ## 4. Transcript format (A10)
 

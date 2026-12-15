@@ -100,3 +100,42 @@ Accepted after the second pass (documented, low):
   places, which the room record shows, and anything the Builder then reads back is scored by the
   tool-output check. The Day-0 checklist (`docs/DAY0.md` §3) tests both paths on the real machine
   and gives the host firewall rule that closes them. This container could not run that test.
+
+## Review log, third pass (Dec 15)
+
+A third independent review re-tested the second-pass fixes (B1, B3, B4, B7 and B11 held; B2, B5,
+B6 and the H1 and M4 residuals were partly fixed) and found the items below. Each has a fix and a
+regression test. The full suite passes with Docker (642 tests); `ruff`, the config check, the
+mandate lint (generic and task lists), the secrets scan and the seed export are clean. Replaying
+the Dec 12 rehearsal room gives the same findings as the second-pass code.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| B-1 | high | Reach the audit and rules missed: a link to the root (`ln -s /factory f`), `os.chdir` in inline code, a `cd` inside `( )` or before `&` treated as lasting | fixed | Subshell and background `cd` no longer move the base; links to the root or into a forbidden workspace are flagged; a forbidden workspace's name anywhere in a tool call is flagged; the Builder's rules deny that name anywhere in a command, and `ln` | `test_third_review_reach_forms_are_flagged` (6), `test_third_review_ordinary_shell_work_stays_clean` (3), config verdicts (7) |
+| B-2 | high | The served product reached by a computed port (`$((18079+1))`, `${P}0`) or a container address (172.16/12) | fixed | Network commands naming a bridge address or a computed address count as contact; the Builder's rules deny bridge addresses | `test_computed_and_container_addresses_count_as_contact` (4), config verdicts |
+| B-3 | medium | `bin/fx` passed the caller's environment (PYTHONPATH, PATH, BASH_ENV, LD_PRELOAD) to processes holding keys; the kit settings file was sourced after the keys and could replace them; tamper gaps (`sed -Ei`, `&>`, `>|`, `find -exec`, `python3 - <<EOF`, moving a tool out) | fixed | `bin/fx` runs each script under `env -i` with an allow-list, the interpreter and search path fixed at setup, and `python3 -E -s`; the settings file is read line by line, only `CLEANROOM_*` names, before the keys; every seat's `.cleanroom` is sealed; the tamper rule covers the forms listed and loader variables; Foreman and Examiner rules deny loader variables | `test_fx_runs_scripts_in_a_clean_fixed_environment`, `test_third_review_tamper_forms_are_flagged` (9), `test_third_review_ordinary_work_is_not_tampering` (5) |
+| B-4 | medium | Setup followed a link a seat planted (its `.cleanroom` pointing at the Examiner's probes): it wrote, copied and chmodded there | fixed | Setup removes any link between the factory root and each path before writing, copying or changing modes | `test_setup_does_not_follow_links_a_seat_planted` |
+| B-5 | medium | The mirror relied on git's own fix for lazy fetches from a partial-clone source | fixed | `GIT_NO_LAZY_FETCH=1`; a source whose config uses include, a promisor remote or partial clone, or whose `.git` is a pointer or link, is refused | `test_mirror_refuses_a_source_that_pulls_in_other_config_or_remotes` (4), `test_mirror_refuses_a_git_pointer_file` |
+| B-6 | medium | Tool results joined by call id across the whole room: repeated ids (`call_1` in every session) put one seat's output on another's call | fixed | A result joins the nearest earlier call with that id that has no output; an unmatched result counts as unrecognised | `test_repeated_call_ids_join_the_nearest_open_call` |
+| B-7 | medium | The freeze note's worktree read hung on a FIFO and followed a folder swapped for a link | fixed | Files are read with `O_NOFOLLOW` and `O_NONBLOCK`, regular files only, size-capped; a link on the way counts as a change | `test_freeze_check_does_not_block_or_follow_links_in_the_worktree` |
+| B-8 | low | A multi-line error message made the summary line raise | fixed | Summary lines fold line breaks to ` \| ` | `test_summary_folds_line_breaks_from_tool_output` |
+| B-9 | low | The port check fired on a port number in plain text (a note, a grep, code written to a file) | fixed | Only network commands, or inline code that opens a connection, count; edit tools never do | `test_a_port_number_without_a_network_command_is_not_contact` (3) |
+| B-10 | low | Ticket extraction was quadratic on deeply nested text; a bare `{"stamp": "<date>"}` counted as a ticket | fixed | Decoding is tried only at a tag or near a ticket key, capped per message; an untagged object needs a `ticket_id`, or a stamp with two other ticket fields | `test_ticket_extraction_is_bounded_and_ignores_plain_dates` |
+| B-11 | low | A relative `cd` from an unknown directory was resolved from `/` | fixed | The directory stays unknown | `test_third_review_ordinary_shell_work_stays_clean` |
+| M4 rest | low | A probe run with no `--list` (or `--milestone` at or past a closed set) included sealed probes | fixed | The audit flags such a run while a posted sealed set is unopened | `test_running_all_probes_while_a_sealed_set_is_closed_is_flagged` |
+| M2 rest | low | Hangul fillers and the braille blank split words | fixed | The fold drops them | `test_fold_drops_blank_letters` (5) |
+
+Accepted after the third pass (documented, low):
+- B-12: git refuses a repository it calls of dubious ownership, and an amended commit that is no
+  longer reachable from a ref cannot be served. Both stop the step with a clear error.
+- B-13: notes (`.md`) and hidden files in the probe folder are not hashed into the sealed set, and
+  a later milestone's helper (`m<k>/`) can be imported by an earlier probe. Neither changes which
+  probes are sealed or what they check.
+
+What the third pass does not change (stated plainly): the seats run on the host as one OS user
+(AM-24). Tool rules match command text and the audit reads the room afterwards, so a seat that
+deliberately disguises a path or a key read (building a name from pieces, writing a script that
+does it and then running the script) can still do it; the audit records the tool calls, but cannot
+prove what a disguised one did. File modes do not stop a process running as the same user. The
+wall that closes this is the OS: run the Builder seat as its own user, or in its own sandbox, so
+the 0700 workspaces and key files are out of its reach. `docs/DAY0.md` §3 describes the option.

@@ -104,6 +104,8 @@ CASES = {
         ("webfetch", "http://h:8000/", "deny"),
         ("edit", "/factory/ws-examiner/factory/envelope.py", "deny"),
         ("edit", "/factory/ws-examiner/bin/fx", "deny"),
+        ("shell", "LD_PRELOAD=./x.so bin/fx fingerprint.py export", "deny"),   # review 3, B-3
+        ("shell", "BASH_ENV=a.sh bin/fx fingerprint.py export", "deny"),
     ],
     "foreman": [
         ("external_directory", "/factory/ws-builder/*", "allow"),
@@ -703,3 +705,31 @@ def test_freeze_notes_uncommitted_changes_without_git_status(tmp_path, capsys):
     assert ratchet.main(["freeze", "--repo", str(repo), "--folder", "stage-1",
                          "--frozen", str(tmp_path / "b.json")]) == 0
     assert "uncommitted" in capsys.readouterr().out
+
+
+def test_setup_does_not_follow_links_a_seat_planted(run, tmp_path, product_repo):
+    """Review 3, B-4: a link in a seat's workspace never sends setup's writes elsewhere."""
+    root = tmp_path / "p"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wb, we = root / "ws-builder", root / "ws-examiner"
+    probe = we / "probes" / "P-1-001.py"
+    probe.write_text("# probe\n")
+    victim = tmp_path / "outside"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("keep\n")
+    # the Builder swaps its tool folder and git exclude file for links into other places
+    (wb / ".cleanroom").chmod(0o755)          # sealed read-only by setup; the seat unseals it
+    shutil.rmtree(wb / ".cleanroom")
+    (wb / ".cleanroom").symlink_to(we / "probes")
+    (wb / ".git" / "info" / "exclude").unlink()
+    (wb / ".git" / "info" / "exclude").symlink_to(victim / "keep.txt")
+    (we / "bin" / "fx").chmod(0o755)
+    shutil.rmtree(we / "bin")
+    (we / "bin").symlink_to(victim)
+    r = setup_run(run, root, product_repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert probe.read_text() == "# probe\n" and stat.S_IMODE(probe.stat().st_mode) != 0o444
+    assert sorted(p.name for p in (we / "probes").iterdir()) == [".gitkeep", "P-1-001.py"]
+    assert (victim / "keep.txt").read_text() == "keep\n" and sorted(os.listdir(victim)) == ["keep.txt"]
+    assert not (wb / ".cleanroom").is_symlink() and (wb / ".cleanroom" / "COMMANDS.md").is_file()
+    assert not (we / "bin").is_symlink() and (we / "bin" / "fx").is_file()

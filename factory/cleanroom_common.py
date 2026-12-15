@@ -69,10 +69,13 @@ class Parser(argparse.ArgumentParser):
 
 
 def summary(line: str) -> None:
-    """Print the one-line summary that must come first in every script's output."""
-    if "\n" in line:
-        raise ValueError("summary must be a single line")
-    print(line, flush=True)
+    """Print the one-line summary that must come first in every script's output. Text from
+    elsewhere in it (a tool's stderr) may hold line breaks: they are folded to ' | '."""
+    print(one_line(line), flush=True)
+
+
+def one_line(text: str) -> str:
+    return " | ".join(part.strip() for part in re.split(r"[\r\n]+", text) if part.strip())
 
 
 def run_main(main, argv: list[str] | None = None) -> int:
@@ -126,6 +129,11 @@ def normalize_ws(text: str) -> str:
 _DASHES = {"\u2212": "-", "\u2043": "-", "\ufe63": "-", "\uff0d": "-"}
 
 
+# Characters that draw nothing but are not Cf/Mn: Hangul fillers (category Lo) and the braille
+# blank (So). Dropped like the zero-width characters.
+_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
 def fold(text: str) -> str:
     """Compatibility-normalise (NFKC), drop invisible characters, and unify dashes.
 
@@ -140,7 +148,7 @@ def fold(text: str) -> str:
     out = []
     for ch in text:
         cat = unicodedata.category(ch)
-        if cat in ("Cf", "Mn"):
+        if cat in ("Cf", "Mn") or ch in _BLANK_LETTERS:
             continue
         out.append("-" if cat == "Pd" else _DASHES.get(ch, ch))
     return "".join(out)
@@ -191,7 +199,7 @@ GIT_HARDEN = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
 
 def git_env() -> dict[str, str]:
     env = scrubbed_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-                        "GIT_OPTIONAL_LOCKS": "0"})
+                        "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"})
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
               "GIT_CONFIG_COUNT", "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH"):
@@ -205,6 +213,7 @@ def repo_mirror(repo: Path | str):
     src = Path(repo).resolve()
     if not src.exists():
         raise CliError(f"no repository at {repo}")
+    refuse_risky_source(src)
     with tempfile.TemporaryDirectory(prefix="cr-mirror-") as tmp:
         dest = Path(tmp) / "mirror.git"
         p = subprocess.run(["git", *GIT_HARDEN, "clone", "--mirror", "--no-local", "--quiet",
@@ -212,6 +221,26 @@ def repo_mirror(repo: Path | str):
         if p.returncode != 0:
             raise CliError(f"cannot read the repository {repo}: {p.stderr.strip()[:200]}")
         yield dest
+
+
+_RISKY_CONFIG = re.compile(r"^\s*(?:\[\s*(?:include|includeIf)\b|(?:promisor|partialclonefilter|"
+                           r"partialclone|worktreeconfig)\s*=)", re.I | re.M)
+
+
+def refuse_risky_source(src: Path) -> None:
+    """The mirror is read by a git that runs next to the keys, so a source repository whose own
+    config pulls in other files or other remotes (include, partial clone, a promisor remote), or
+    whose .git is a pointer elsewhere, is refused rather than read."""
+    dot = src / ".git"
+    if dot.is_file() or dot.is_symlink():
+        raise CliError(f"{src}: .git is a pointer or link, not a repository; refusing to read it")
+    gitdir = dot if dot.is_dir() else src
+    for name in ("config", "config.worktree"):
+        cfg = gitdir / name
+        if cfg.is_symlink():
+            raise CliError(f"{cfg} is a link; refusing to read the repository")
+        if cfg.is_file() and _RISKY_CONFIG.search(cfg.read_text(errors="replace")):
+            raise CliError(f"{cfg} uses include, partial clone or a promisor remote; refusing to read it")
 
 
 def mirror_git(mirror: Path, *args: str, text: bool = True, input=None) -> subprocess.CompletedProcess:

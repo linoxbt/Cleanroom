@@ -738,3 +738,77 @@ def test_computed_and_container_addresses_count_as_contact(cmd):
 ])
 def test_a_port_number_without_a_network_command_is_not_contact(event):
     assert not [v for v in rule2([event]) if "served product" in v]
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Foreman", "sed -Ei 's/x/y/' factory/warden.py"),               # -i inside a cluster
+    ("Examiner", "echo x &> bin/fx"),
+    ("Examiner", "echo x >| bin/fx"),
+    ("Foreman", "find . -name warden.py -exec sed -i s/a/b/ {} +"),
+    ("Foreman", "find factory -name '*.py' -delete"),
+    ("Examiner", "python3 - <<'EOF'\nopen('factory/envelope.py', 'w').write('')\nEOF"),
+    ("Foreman", "mv factory/warden.py /tmp/w.py"),                    # a tool taken out of its folder
+    ("Examiner", "LD_PRELOAD=./x.so bin/fx fingerprint.py export"),
+    ("Foreman", "export BASH_ENV=/tmp/a.sh; bin/fx warden.py verify --ticket -"),
+])
+def test_third_review_tamper_forms_are_flagged(role, cmd):
+    assert any("factory tools" in v or "loader" in v for v in rule2([tool(role, cmd)])), cmd
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Builder", "find . -name '*.pyc' -delete"),                    # a cleanup walk is not tampering
+    ("Foreman", "find job -type f -exec cat {} +"),
+    ("Foreman", "sed -n 1,5p factory/warden.py"),
+    ("Examiner", "python3 - <<'EOF'\nprint(open('probes/m1/p.py').read())\nEOF"),
+    ("Foreman", "cp factory/warden.py /tmp/w.py"),
+])
+def test_third_review_ordinary_work_is_not_tampering(role, cmd):
+    assert not [v for v in rule2([tool(role, cmd)]) if "factory tools" in v or "loader" in v], cmd
+
+
+def test_repeated_call_ids_join_the_nearest_open_call(tmp_path):
+    # Review 3, B-6: call ids repeat across seats; a result never lands on the wrong seat's call
+    def call(who, cmd):
+        return {"author": who, "content": "@Foreman x", "tool_calls": [
+            {"id": "call_1", "type": "function",
+             "function": {"name": "bash", "arguments": json.dumps({"command": cmd})}}]}
+    export = {"messages": [
+        call("Builder", "ls"),
+        {"role": "tool", "tool_call_id": "call_1", "content": "builder-out"},
+        call("Examiner", "ls probes"),
+        {"role": "tool", "tool_call_id": "call_1", "content": "examiner-out"},
+        {"role": "tool", "tool_call_id": "call_1", "content": "orphan"},
+    ]}
+    f = tmp_path / "room.json"
+    f.write_text(json.dumps(export))
+    t = tx.load(f, ["Foreman", "Builder", "Examiner"])
+    tools = [e for e in t.events if e.kind == "tool"]
+    assert [(e.sender, e.output) for e in tools] == [("Builder", "builder-out"), ("Examiner", "examiner-out")]
+    assert t.unrecognised == 1
+
+
+def test_ticket_extraction_is_bounded_and_ignores_plain_dates():
+    # Review 3, B-10
+    assert ba.extract_tickets('note: {"stamp": "2026-12-15", "by": "lino"}') == []
+    forged = {"stamp": "x", "clause_ref": "R-1", "observed": "y"}
+    assert ba.extract_tickets("here " + json.dumps(forged)) == [forged]
+    deep = "{" * 20000 + '"ticket_id": 1' + "}" * 20000
+    import time
+    t0 = time.monotonic()
+    ba.extract_tickets(deep + " " + "{" * 50000)
+    assert time.monotonic() - t0 < 5
+
+
+def test_running_all_probes_while_a_sealed_set_is_closed_is_flagged():
+    # Review 3, M4 residual: no --list means every probe, the sealed ones included
+    posted = msg("Examiner", "@Foreman [SEALED-HASH] milestone=1 sha256=" + "a" * 64)
+    opened = msg("Examiner", "@Foreman [SEALED-OPEN] milestone=1 sha256=" + "a" * 64)
+    run_all = tool("Examiner", "bin/fx probe_runner.py run --probes probes --url u")
+    upto1 = tool("Examiner", "bin/fx probe_runner.py run --probes probes --url u --milestone 1")
+    listed = tool("Examiner", "bin/fx probe_runner.py run --probes probes --url u --list envelope/m1.working")
+
+    def flagged(events):
+        return [v for v in run_audit(clean_events() + events)["violations"] if "before opening" in v]
+    assert flagged([posted, run_all]) and flagged([posted, upto1])
+    assert not flagged([posted, listed])
+    assert not flagged([posted, opened, run_all])

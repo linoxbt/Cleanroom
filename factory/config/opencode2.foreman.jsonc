@@ -198,6 +198,31 @@
       "effect": "deny"
     },
     {
+      "action": "shell",
+      "resource": "*LD_PRELOAD*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*LD_LIBRARY_PATH*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*LD_AUDIT*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*DYLD_*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*BASH_ENV*",
+      "effect": "deny"
+    },
+    {
       "action": "edit",
       "resource": "/factory/ws-foreman/factory/*",
       "effect": "deny"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 
 import pytest
 
@@ -121,3 +122,42 @@ def test_parser_usage_error_exits_3():
     with pytest.raises(SystemExit) as exc:
         p.parse_args([])
     assert exc.value.code == cc.EXIT_USAGE
+
+
+@pytest.mark.parametrize("extra", [
+    "[include]\n\tpath = /tmp/elsewhere\n",
+    '[includeIf "gitdir:/"]\n\tpath = x\n',
+    "[remote \"origin\"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n",
+    "[extensions]\n\tpartialClone = origin\n",
+])
+def test_mirror_refuses_a_source_that_pulls_in_other_config_or_remotes(tmp_path, extra):
+    # Review 3, B-5: the mirror never follows the source repo's include or promisor settings
+    repo = tmp_path / "r"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    with open(repo / ".git" / "config", "a") as f:
+        f.write(extra)
+    with pytest.raises(cc.CliError):
+        with cc.repo_mirror(repo):
+            pass
+    assert cc.git_env()["GIT_NO_LAZY_FETCH"] == "1"
+
+
+def test_mirror_refuses_a_git_pointer_file(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / ".git").write_text("gitdir: /somewhere/else\n")
+    with pytest.raises(cc.CliError):
+        with cc.repo_mirror(repo):
+            pass
+
+
+def test_summary_folds_line_breaks_from_tool_output(capsys):
+    # Review 3, B-8: a multi-line stderr in a failure message no longer crashes the script
+    cc.summary("SETUP FAIL git clone: fatal: one\nhint: two\r\n\n")
+    assert capsys.readouterr().out == "SETUP FAIL git clone: fatal: one | hint: two\n"
+
+
+@pytest.mark.parametrize("blank", ["ᅟ", "ᅠ", "ㅤ", "ﾠ", "⠀"])
+def test_fold_drops_blank_letters(blank):
+    # Review 3, M2 residual: Hangul fillers and the braille blank cannot split a word
+    assert cc.fold(f"ac{blank}cepted") == "accepted"

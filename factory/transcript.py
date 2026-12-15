@@ -252,14 +252,29 @@ def _from_heuristic(data: Any) -> Transcript:
     if found and all(t is not None for t in times):
         order = sorted(range(len(found)), key=lambda i: times[i])  # stable: ties keep walk order
         found = [found[i] for i in order]
-    # tool results posted separately (OpenAI "role": "tool" messages) join their call
-    results = {n["tool_call_id"]: _stringify(_first(n, TEXT_KEYS)[1]) for k, n, _, _ in found
-               if k == "tool_result"}
-    found = [f for f in found if f[0] != "tool_result"]
+    # Tool results posted separately (OpenAI "role": "tool" messages) join the nearest earlier
+    # call with that id that has no output yet. Ids repeat across seats and sessions (call_1 in
+    # every one), so a result never reaches back past a closer call of the same id; a result
+    # with no such call is counted as unrecognised.
+    open_calls: dict[str, list[int]] = {}
+    joined: list = []
+    unmatched = 0
+    for kind, node, ts, inherited in found:
+        if kind == "tool_result":
+            waiting = open_calls.get(node["tool_call_id"]) or []
+            if not waiting:
+                unmatched += 1
+                continue
+            at = waiting.pop()
+            k, call, cts, cinh = joined[at]
+            joined[at] = (k, {**call, "output": _stringify(_first(node, TEXT_KEYS)[1])}, cts, cinh)
+            continue
+        if kind == "tool" and isinstance(node.get("id"), str) and not node.get("output"):
+            open_calls.setdefault(node["id"], []).append(len(joined))
+        joined.append((kind, node, ts, inherited))
+    found = joined
     events = []
     for i, (kind, node, ts, inherited) in enumerate(found):
-        if kind == "tool" and node.get("id") in results and not node.get("output"):
-            node = {**node, "output": results.pop(node["id"])}
         sender = _name_of(_first(node, SENDER_KEYS)[1]) or inherited
         extra = {"time": parse_time(ts), "usage": parse_usage(_first(node, USAGE_KEYS)[1])}
         if kind == "tool":
@@ -270,7 +285,7 @@ def _from_heuristic(data: Any) -> Transcript:
         else:
             events.append(Event(index=i, kind="message", sender=sender, text=_first(node, TEXT_KEYS)[1],
                                 mentions=_mention_list(_first(node, MENTION_KEYS)[1]), **extra))
-    return Transcript(events, counters["unrecognised"] + len(results), "heuristic")
+    return Transcript(events, counters["unrecognised"] + unmatched, "heuristic")
 
 
 def load(path: Path, seat_names: Iterable[str] = ()) -> Transcript:

@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 import time
 from pathlib import Path
@@ -108,15 +109,44 @@ def dirty_files(worktree: Path, mirror: Path, ref: str, folder: str) -> list[str
         mode, kind, blob = meta.split()
         if kind != "blob":
             continue
-        f = worktree / path
-        try:
-            data = os.readlink(f).encode() if f.is_symlink() else f.read_bytes()
-        except OSError:
-            out.append(path)
-            continue
-        if cc.git_blob_id(data) != blob:
+        data = _worktree_bytes(worktree, path, symlink=(mode == "120000"))
+        if data is None or cc.git_blob_id(data) != blob:
             out.append(path)
     return out
+
+
+MAX_FILE = 64 * 1024 * 1024
+
+
+def _worktree_bytes(worktree: Path, rel: str, symlink: bool) -> bytes | None:
+    """The bytes git would hash for rel, read without following a link out of the worktree,
+    without blocking on a FIFO and without reading a device. None: changed, or not a plain file."""
+    parts = rel.split("/")
+    for i in range(1, len(parts)):       # a folder on the way swapped for a link leads elsewhere
+        if (worktree.joinpath(*parts[:i])).is_symlink():
+            return None
+    f = worktree.joinpath(*parts)
+    try:
+        st = os.lstat(f)
+        if stat.S_ISLNK(st.st_mode):
+            return os.readlink(f).encode() if symlink else None
+        if symlink or not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE:
+            return None
+        fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            chunks, size = [], 0
+            while chunk := os.read(fd, 1 << 20):
+                chunks.append(chunk)
+                size += len(chunk)
+                if size > MAX_FILE:
+                    return None
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
 
 
 def cmd_check(args) -> int:

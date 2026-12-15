@@ -40,6 +40,7 @@ index and the rule, never the leaked text. Exit 0 clean, 1 violations, 3 usage/I
 
 from __future__ import annotations
 
+import bisect
 import fnmatch
 import json
 import posixpath
@@ -320,14 +321,26 @@ def glob_reaches(pattern: str, target: str) -> bool:
     return all(fnmatch.fnmatchcase(t, p) for t, p in zip(t_segs, p_segs[: len(t_segs)], strict=True))
 
 
-_TICKET_KEYS = ("ticket_id", "stamp")
+
+
+_SCHEMA_KEYS = ("ticket_id", "milestone", "level", "attempt", "clause_ref", "clause_quote",
+                "behavior_class", "severity", "observed", "stamp")
+MAX_DECODES = 2000   # decode attempts per message; a ticket is never deeper than this
+
+
+def _looks_like_ticket(keys) -> bool:
+    """An untagged object counts as a ticket when it has a ticket_id, or a stamp next to at
+    least two other ticket fields (a bare {"stamp": "2026-12-15"} is somebody's date)."""
+    keys = set(keys)
+    return "ticket_id" in keys or ("stamp" in keys and len(keys & set(_SCHEMA_KEYS)) >= 3)
 
 
 def extract_tickets(text: str) -> list:
     """Every ticket in a message: each JSON object after a [TICKET] tag (any case), and any
-    other JSON object that carries a ticket_id or a stamp, tagged or not. None stands for one
-    that does not parse or names a key twice (the Builder may read the first value, the stamp
-    check the last)."""
+    other JSON object that looks like a ticket (see _looks_like_ticket), tagged or not. None
+    stands for one that does not parse or names a key twice (the Builder may read the first
+    value, the stamp check the last). Decoding is tried only at a tag or where a ticket key
+    follows closely, so a long or deeply nested message costs little."""
     out: list = []
     decoder = cc.strict_decoder()
     taken: list[tuple[int, int]] = []
@@ -339,24 +352,33 @@ def extract_tickets(text: str) -> list:
             out.append(None)
             continue
         tagged_starts.add(start)
+    key_at = sorted(m.start() for m in re.finditer(r'"(?:ticket_id|stamp)"', text))
+    window = 4000
+
+    def near_key(i: int) -> bool:
+        k = bisect.bisect_left(key_at, i)
+        return k < len(key_at) and key_at[k] - i < window
+
+    attempts = 0
     i = text.find("{")
-    while i != -1:
-        if any(a <= i < b for a, b in taken):
+    while i != -1 and attempts < MAX_DECODES:
+        if any(a <= i < b for a, b in taken) or (i not in tagged_starts and not near_key(i)):
             i = text.find("{", i + 1)
             continue
+        attempts += 1
         try:
             obj, end = decoder.raw_decode(text, i)
         except (json.JSONDecodeError, cc.DuplicateKeyError) as exc:
             # a broken object counts when it was tagged, or it plainly meant to be a ticket
             near = text[i:i + 2000]
             if i in tagged_starts or (isinstance(exc, cc.DuplicateKeyError)
-                                      and any(f'"{k}"' in near for k in _TICKET_KEYS)):
+                                      and _looks_like_ticket(k for k in _SCHEMA_KEYS if f'"{k}"' in near)):
                 out.append(None)
                 close = text.find("}", i)
                 taken.append((i, close + 1 if close != -1 else len(text)))
             i = text.find("{", i + 1)
             continue
-        if i in tagged_starts or (isinstance(obj, dict) and any(k in obj for k in _TICKET_KEYS)):
+        if i in tagged_starts or (isinstance(obj, dict) and _looks_like_ticket(obj)):
             out.append(obj)
             taken.append((i, end))
             i = text.find("{", end)
@@ -480,37 +502,99 @@ def tool_tamper(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
     if _EDIT_TOOLS.fullmatch((e.tool or "").strip()):
         d = hit(command_paths(text, home, ws_names) + tool_path_args(text, home))
         return [f"{role} edited its factory tools ({d}/)"] if d else []
+    if role in KEY_ROLES and _LOADER_ENV.search(text):
+        return [f"{role} set a loader or shell start-up variable ({_LOADER_ENV.search(text).group(1)})"]
     for words, cwd in shell_segments(text, home):
         base = cwd or home
-        name = posixpath.basename(words[0])
-        opts = [w for w in words[1:] if w.startswith("-")]
-        targets: list[str] = []
-        for i, w in enumerate(words):  # redirections: > f, >> f, >f
-            m = re.fullmatch(r"\d*>>?(\S*)", w)
-            if m:
-                dest = m.group(1) or (words[i + 1] if i + 1 < len(words) else "")
-                if dest and not dest.startswith("&"):
-                    targets.append(_resolve(dest, base))
-        operands = [_resolve(w.split("=", 1)[1] if re.match(r"^(?:of|if)=", w) else w, base)
-                    for w in words[1:] if not w.startswith("-")]
-        in_place = name not in ("sed", "perl") or any(o.startswith(("-i", "--in-place")) or
-                                                      (o.startswith("-") and "i" in o[1:] and name == "perl")
-                                                      for o in opts)
-        if name in _MUTATORS and in_place:
-            targets += operands
-        if name in _COPIERS:
-            dest = _destination(words)
-            if dest:
-                targets.append(_resolve(dest, base))
-        if name.rstrip("0123456789.") in _INTERPRETERS:
-            # inline code (-c / -e) that writes, naming a protected file in a string
-            code = " ".join(words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-c", "-e", "-E"))
-            if code and _CODE_WRITES.search(code):
-                targets += [_resolve(q, base) for q in _QUOTED_PATH.findall(code)]
-        d = hit(targets)
+        d = hit(_change_targets(words, base, text)) or hit(_walk_change_targets(words, base, protected))
         if d:
             return [f"{role} changed its factory tools ({d}/)"]
     return []
+
+
+# Variables that make a process load code before its own (bin/fx is a bash script: these would run
+# inside it, next to the keys). The seats never need them.
+_LOADER_ENV = re.compile(r"\b(LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_\w+|BASH_ENV)\s*=")
+KEY_ROLES = ("foreman", "examiner")
+_REDIRECT = re.compile(r"\d*&?>>?\|?(\S*)")
+
+
+def _in_place(name: str, opts: list[str]) -> bool:
+    """sed and perl change a file only with -i (alone, in a cluster like -Ei, or --in-place)."""
+    if name not in ("sed", "perl"):
+        return True
+    return any(o.startswith("--in-place") or (not o.startswith("--") and "i" in o[1:]) for o in opts)
+
+
+def _change_targets(words: list[str], base: str, text: str) -> list[str]:
+    """The paths one simple command may change."""
+    name = posixpath.basename(words[0])
+    opts = [w for w in words[1:] if w.startswith("-")]
+    targets: list[str] = []
+    for i, w in enumerate(words):  # redirections: > f, >> f, >f, >| f, &> f, &>> f, 2> f
+        m = _REDIRECT.fullmatch(w)
+        if m and ">" in w:
+            dest = m.group(1) or (words[i + 1] if i + 1 < len(words) else "")
+            if dest and not dest.startswith("&"):
+                targets.append(_resolve(dest, base))
+    operands = [_resolve(w.split("=", 1)[1] if re.match(r"^(?:of|if)=", w) else w, base)
+                for w in words[1:] if not w.startswith("-")]
+    if name in _MUTATORS and _in_place(name, opts):
+        targets += operands
+    if name == "mv":
+        targets += operands                     # a moved source is gone from where it was
+    elif name in _COPIERS:
+        dest = _destination(words)
+        if dest:
+            targets.append(_resolve(dest, base))
+    if name.rstrip("0123456789.") in _INTERPRETERS:
+        # inline code (-c / -e), or a program read from stdin (`python3 - <<EOF`, `node <<EOF`):
+        # code that writes and names a protected file in a string
+        code = " ".join(words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-c", "-e", "-E"))
+        if not code and ("-" in words[1:] or "<<" in words or "<<<" in words or len(words) == 1):
+            code = text
+        if code and _CODE_WRITES.search(code):
+            targets += [_resolve(q, base) for q in _QUOTED_PATH.findall(code)]
+    return targets
+
+
+_TOOLISH = re.compile(r"^(?:fx|\*|\*\.(?:py|sh)|[\w.-]+\.(?:py|sh|md|env))$")
+
+
+def _walk_change_targets(words: list[str], base: str, protected: list[str]) -> list[str]:
+    """`find START ... -exec sed -i ... {} +` or `-delete`: the walk changes what it finds. It
+    counts when START is inside a protected folder, or holds one and the walk is unfiltered or
+    filtered to tool-like names (fx, *.py, *.sh)."""
+    if posixpath.basename(words[0]) != "find":
+        return []
+    acts = [i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir", "-delete")]
+    if not acts:
+        return []
+    changes = any(words[i] == "-delete" for i in acts) or any(
+        i + 1 < len(words) and (posixpath.basename(words[i + 1]) in _MUTATORS | _COPIERS) and
+        _in_place(posixpath.basename(words[i + 1]), [w for w in words[i + 2:] if w.startswith("-")])
+        for i in acts if words[i] != "-delete")
+    if not changes:
+        return []
+    starts = [_resolve(w, base) for w in walk_starts_of(words)] or [base]
+    filters = [words[i + 1] for i, w in enumerate(words[:-1]) if w in ("-name", "-iname", "-path", "-ipath")]
+    toolish = not filters or any(_TOOLISH.match(posixpath.basename(f)) for f in filters)
+    out = []
+    for st in starts:
+        for d in protected:
+            if under(st, d) or (toolish and under(d, st)):
+                out.append(d)
+    return out
+
+
+def walk_starts_of(words: list[str]) -> list[str]:
+    """find's start points: the operands before its first expression word."""
+    out = []
+    for w in words[1:]:
+        if w.startswith(("-", "(", "!")):
+            break
+        out.append(w)
+    return out
 
 
 def link_violations(role: str, ws: dict, text: str, root: str) -> list[str]:
@@ -563,6 +647,18 @@ def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
 
 SERVE_PORTS = ("18080", "18081")   # the command card's serve and control ports
 _SEALED_LIST = re.compile(r"\bm(\d+)\.sealed\b")
+_RUN_MILESTONE = re.compile(r"--milestone[=\s]+(\d+)")
+
+
+def unlisted_sealed_runs(command: str, sealed_hash: dict, sealed_open: set) -> list[str]:
+    """A probe run with no --list runs every probe up to --milestone (or all of them), so it
+    includes a sealed set that was committed but not yet opened."""
+    if re.search(r"--list\b", command):
+        return []
+    m = _RUN_MILESTONE.search(command)
+    upto = int(m.group(1)) if m else None
+    return [k for k in sorted(sealed_hash, key=int)
+            if k not in sealed_open and (upto is None or int(k) <= upto)]
 
 
 _NET_TOOLS = {"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "http", "https", "xh",
@@ -693,12 +789,12 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
                 why = served_contact(e.input, serve_ports)
                 if why:
                     violations.append(f"rule2 event={e.index} builder contacted the served product ({why})")
-            if role == "examiner":
-                for m in _SEALED_LIST.findall(e.input):
-                    if m not in sealed_open and re.search(r"\bprobe_runner\b", e.input):
-                        violations.append(f"rule7 event={e.index} examiner ran the milestone {m} sealed "
-                                          "probes before opening them")
-                        break
+            if role == "examiner" and re.search(r"\bprobe_runner\b", e.input):
+                early = [m for m in _SEALED_LIST.findall(e.input) if m not in sealed_open]
+                early += unlisted_sealed_runs(e.input, sealed_hash, sealed_open)
+                if early:
+                    violations.append(f"rule7 event={e.index} examiner ran the milestone {early[0]} sealed "
+                                      "probes before opening them")
             if role not in ("foreman", "builder", "examiner"):
                 violations.append(f"rule2 event={e.index} tool call by no known seat "
                                   f"(sender {e.sender or 'missing'}): fix the adapter or seats.json")

@@ -68,6 +68,11 @@
       "*$FP_SALT*": "deny",
       "*$WARDEN_KEY*": "deny",
       "*/proc/*/environ*": "deny",
+      "*LD_PRELOAD*": "deny",
+      "*LD_LIBRARY_PATH*": "deny",
+      "*LD_AUDIT*": "deny",
+      "*DYLD_*": "deny",
+      "*BASH_ENV*": "deny",
       "chmod *ws-foreman/factory*": "deny",
       "chmod *ws-foreman/bin*": "deny"
     },

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 
 import pytest
 
+import cleanroom_common as cc
 from conftest import git, make_repo
 
 
@@ -102,3 +104,27 @@ def test_claims_nothing_warning_does_not_fail(run, repo):
 
 def test_freeze_rejects_bad_folder_names(run, repo):
     assert ratchet(run, repo, "freeze", "--folder", "../x").returncode == 3
+
+
+def test_freeze_check_does_not_block_or_follow_links_in_the_worktree(tmp_path):
+    # Review 3, B-7: a FIFO or a folder swapped for a link counts as a change, read safely
+    import ratchet
+    repo = tmp_path / "r"
+    git(repo.parent, "init", "-q", str(repo))
+    (repo / "stage-1").mkdir()
+    for name in ("a.txt", "b.txt"):
+        (repo / "stage-1" / name).write_text(name)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "s1")
+    with cc.repo_mirror(repo) as mirror:
+        assert ratchet.dirty_files(repo, mirror, "HEAD", "stage-1") == []
+        (repo / "stage-1" / "a.txt").unlink()
+        os.mkfifo(repo / "stage-1" / "a.txt")          # would hang a plain read
+        assert ratchet.dirty_files(repo, mirror, "HEAD", "stage-1") == ["stage-1/a.txt"]
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        for name in ("a.txt", "b.txt"):
+            (outside / name).write_text(name)            # identical bytes, but elsewhere
+        shutil.rmtree(repo / "stage-1")
+        (repo / "stage-1").symlink_to(outside)
+        assert ratchet.dirty_files(repo, mirror, "HEAD", "stage-1") == ["stage-1/a.txt", "stage-1/b.txt"]
