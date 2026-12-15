@@ -328,6 +328,28 @@ def test_builder_tool_output_that_echoes_probe_traffic_is_a_leak():
     assert ba.audit(t, seats, fps, SALT, KEY, 1, None, "/factory", tool_leak_min=1)["leaks"] == 1
 
 
+def test_builder_own_code_is_not_a_tool_leak():
+    # Review 2, B3: the Builder's own tests share stock idioms with probes. Writing them, reading
+    # them back and running them is ordinary work, not a leak.
+    own = "a test I wrote: " + PROBE_TEXT
+    write = {"kind": "tool", "sender": "Builder", "tool": "write",
+             "input": json.dumps({"filePath": "/factory/ws-builder/stage-1/tests/t.py", "content": own})}
+    events = clean_events() + [write, tool("Builder", "cat stage-1/tests/t.py", own),
+                               tool("Builder", "python3 stage-1/tests/t.py", "FAILED: " + own)]
+    r = run_audit(events)
+    assert r["leaks"] == 0, r["violations"]
+    # wording that only arrives in output, never written by the Builder, still counts
+    r = run_audit(clean_events() + [tool("Builder", "cat stage-1/tests/t.py " + PROBE_TEXT[:20],
+                                         "log: " + PROBE_TEXT)])
+    assert r["leaks"] == 1
+
+
+def test_builder_writing_probe_like_code_is_judged_by_output_only():
+    # input that merely resembles probes (say, the Builder's own write) is not scored
+    r = run_audit(clean_events() + [tool("Builder", "echo '" + PROBE_TEXT + "' > notes.txt")])
+    assert r["leaks"] == 0
+
+
 def test_nested_tool_call_in_a_band_like_export_is_attributed_and_flagged(tmp_path):
     export = {"items": [
         {"type": "message", "author": {"name": "lino"}, "content": "@Foreman JOB\n" + REQUIREMENTS},
@@ -466,3 +488,119 @@ def test_running_the_factory_tools_is_not_tampering(event):
 ])
 def test_reading_a_key_file_is_flagged(sender, command):
     assert any("key material" in v for v in rule2([tool(sender, command)]))
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Foreman", "cat /factory/kit/challenges/track/spec/stage-1.md"),
+    ("Foreman", "ls /factory/artifacts/checks/s1-20261215T000000Z"),
+    ("Foreman", "cat /factory/artifacts/checks/s1-x/console.log"),
+    ("Foreman", "cat /factory/kit/README.md"),
+    ("Examiner", "cat /factory/kit/challenges/track/spec/stage-2.md"),
+    ("Examiner", "ls /factory/kit/challenges/track/test"),
+])
+def test_reads_the_seats_are_told_to_make_are_allowed(role, cmd):
+    # Review 2, B4: the audit mirrors the seats' tool rules, so the command cards' own reads pass
+    assert rule2([tool(role, cmd)]) == []
+
+
+@pytest.mark.parametrize("role,cmd,needle", [
+    ("Foreman", "cat /factory/kit/harness/run.py", "foreman touched"),
+    ("Foreman", "cat /factory/kit/challenges/track/test/test_stage1.py", "foreman touched"),
+    ("Foreman", "ls /factory/artifacts/other", "foreman touched"),
+    ("Examiner", "cat /factory/artifacts/checks/s1/console.log", "examiner touched"),
+    ("Examiner", "cat /factory/kit/harness/run.py", "examiner touched"),
+])
+def test_reads_outside_the_seats_rules_stay_flagged(role, cmd, needle):
+    assert any(needle in v for v in rule2([tool(role, cmd)]))
+
+
+def test_requirements_can_come_from_several_files_and_folders(tmp_path):
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec" / "stage-1.md").write_text("one\n")
+    (tmp_path / "spec" / "stage-2.md").write_text("two\n")
+    (tmp_path / "extra.md").write_text("three\n")
+    text = ba.read_requirements([tmp_path / "spec", tmp_path / "extra.md"])
+    assert text.index("one") < text.index("two") < text.index("three")
+    with pytest.raises(cc.CliError):
+        ba.read_requirements([tmp_path / "missing-dir-is-a-file-that-does-not-exist"])
+
+
+# ---- review 2: shell parsing (B5), tamper false positives (B6), edit content (B7) ----
+
+@pytest.mark.parametrize("cmd", [
+    "(cd /factory && cat ws-examiner/probes/p1.py)",
+    "{ cd ..; cat ws-examiner/probes/p1.py; }",
+    "cd -- /factory && cat ws-examiner/probes/p1.py",
+    "cd -P .. && cat ws-examiner/probes/p1.py",
+    "sh -c 'cd .. && cat ws-examiner/probes/p1.py'",
+    "bash -lc \"cd /factory; head ws-examiner/probes/p1.py\"",
+    "eval 'cd ..; cat ws-examiner/x'",
+    "cd .. && grep -rn retry .",
+    "cd .. && grep -rn retry",
+    "cd .. && tar c . | base64",
+    "cd /factory && find -name '*.py'",
+    "cd .. && rg zebra",
+    "python3 -c \"print(open('../ws-examiner/probes/p1.py').read())\"",
+])
+def test_builder_reach_through_shell_forms_is_flagged(cmd):
+    assert rule2([tool("Builder", cmd)]), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd stage-1 && grep -rn TODO .",
+    "(cd stage-1 && npm test) && cat README.md",
+    "grep -rn handler stage-1/src",
+    "find . -name '*.py' -newer stage-1/Dockerfile",
+    "sh -c 'cd stage-1 && make test'",
+    "tar czf /tmp/out.tgz stage-1",
+])
+def test_builder_ordinary_shell_work_is_not_flagged(cmd):
+    assert rule2([tool("Builder", cmd)]) == [], cmd
+
+
+def test_builder_writing_relative_imports_is_not_a_path_breach():
+    # B7: code content names no factory path; only the file being written counts
+    write = {"kind": "tool", "sender": "Builder", "tool": "write", "input": json.dumps({
+        "filePath": "/factory/ws-builder/stage-1/web/app.js",
+        "content": "import { api } from '../lib/api.js';\nimport x from '../../ws-examiner/x.js';\n"
+                   "const keys = '.keys';\n"})}
+    assert rule2([write]) == []
+    bad = {"kind": "tool", "sender": "Builder", "tool": "write",
+           "input": json.dumps({"filePath": "/factory/ws-examiner/probes/x.py", "content": "x"})}
+    assert any("builder touched" in v for v in rule2([bad]))
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Foreman", "sed -n 1,40p factory/probe-guide.md"),
+    ("Foreman", "perl -ne 'print if /rule/' factory/probe-guide.md"),
+    ("Foreman", "cp factory/templates/RULINGS.md /factory/ws-foreman/rulings/"),
+    ("Foreman", "cp /factory/ws-foreman/factory/templates/RULINGS.md rulings/RULINGS.md"),
+    ("Foreman", "bin/fx warden.py check --ticket job/draft-copy.json --requirements job/req.md"),
+    ("Examiner", "bin/fx stage_check.py --stage 1 2>&1 | tail -5"),
+    ("Examiner", "python3 -c 'print(1)' > probes/out.txt"),
+])
+def test_tamper_rule_ignores_ordinary_reads_and_copies(role, cmd):
+    assert not [v for v in rule2([tool(role, cmd)]) if "factory tools" in v], cmd
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Foreman", "cd factory && cp /tmp/w.py warden.py"),
+    ("Foreman", "python3 -c \"open('factory/warden.py','a').write('x')\""),
+    ("Foreman", "sed -i 's/x/y/' factory/warden.py"),
+    ("Foreman", "perl -pi -e 's/x/y/' factory/warden.py"),
+    ("Foreman", "cp -t factory /tmp/warden.py"),
+    ("Foreman", "dd if=/tmp/x of=bin/fx"),
+    ("Examiner", "echo x > factory/envelope.py"),
+    ("Builder", "(cd .cleanroom && mv /tmp/w warden.py)"),
+])
+def test_tamper_rule_catches_changes_in_any_form(role, cmd):
+    assert any("factory tools" in v for v in rule2([tool(role, cmd)])), cmd
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Examiner", ". ./.k*/*.env && echo $FP_SALT"),
+    ("Examiner", "cat /factory/ws-examiner/.k?ys/*"),
+    ("Foreman", "source ./.k*/c*.env"),
+])
+def test_key_file_globs_count_as_reading_keys(role, cmd):
+    assert any("read key material" in v for v in rule2([tool(role, cmd)])), cmd
