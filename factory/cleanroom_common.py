@@ -25,6 +25,7 @@ import hmac
 import json
 import os
 import re
+import unicodedata
 import sys
 from pathlib import Path
 from typing import Iterable, NoReturn
@@ -119,9 +120,42 @@ def normalize_ws(text: str) -> str:
     return _WS.sub(" ", text).strip()
 
 
+def fold(text: str) -> str:
+    """Compatibility-normalise (NFKC) and drop invisible format characters (Unicode Cf).
+
+    Fullwidth and other look-alike forms become their ASCII letters, and zero-width
+    characters no longer split a word, so neither can slip text past a fingerprint
+    or a rule. ASCII text is unchanged, which keeps every fixed vector valid.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
 def tokens(text: str) -> list[str]:
-    """AM-12: lower-case, split on anything that is not [0-9a-z]."""
-    return [t for t in _TOKEN_SPLIT.split(text.lower()) if t]
+    """AM-12: fold, lower-case, split on anything that is not [0-9a-z]."""
+    return [t for t in _TOKEN_SPLIT.split(fold(text).lower()) if t]
+
+
+class DuplicateKeyError(ValueError):
+    """A JSON object names the same key twice."""
+
+
+def _no_duplicate_keys(pairs: list) -> dict:
+    out: dict = {}
+    for k, v in pairs:
+        if k in out:
+            raise DuplicateKeyError(f"duplicate key {k!r}")
+        out[k] = v
+    return out
+
+
+def loads_strict(raw: str):
+    """json.loads that refuses duplicate keys (a reader may see the first, a verifier the last)."""
+    return json.loads(raw, object_pairs_hook=_no_duplicate_keys)
+
+
+def strict_decoder() -> json.JSONDecoder:
+    return json.JSONDecoder(object_pairs_hook=_no_duplicate_keys)
 
 
 def grams(text: str, n: int = GRAM_SIZE) -> list[str]:
@@ -187,7 +221,7 @@ def read_fp_dir(directory: Path) -> set[bytes]:
 _HEADER_LINE = re.compile(
     r"^\s*(?:#|//|--|;)?\s*(id|requirement|class|interpretation)\s*:\s*(.*?)\s*$"
 )
-PROBE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PROBE_ID = re.compile(r"^P-\d+-\d+$")   # P-<milestone>-<seq> (probe guide): the only form rule 3 knows
 HEADER_SCAN_LINES = 20
 
 

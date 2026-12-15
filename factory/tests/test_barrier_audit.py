@@ -230,7 +230,7 @@ def test_cli_end_to_end(run, tmp_path):
     r = run("barrier_audit.py", *args, env=env)
     assert r.returncode == 0, r.stdout
     assert r.stdout.startswith("AUDIT PASS messages_scanned=9 tool_events=4 builder_deliveries=2 leaks=0 "
-                               "violations=0 fs_violations={builder:0,examiner:0,foreman:0}")
+                               "tickets_rechecked=0 violations=0 fs_violations={builder:0,examiner:0,foreman:0}")
     leak = clean_events() + [msg("Foreman", "@Builder retry key zebra-tango gave different receipt hashes")]
     (tmp_path / "room.json").write_text(json.dumps({"format": tx.NORMALISED, "events": leak}))
     r = run("barrier_audit.py", *args, env=env)
@@ -385,3 +385,25 @@ def test_path_taking_tools_walk_from_their_path():
     assert rule2([own]) == []
     glob_tool = dict(grep, tool="glob", input=json.dumps({"pattern": "**/*.py", "path": "/"}))
     assert any("walked /" in v for v in rule2([glob_tool]))
+
+
+def test_a_forged_stamp_on_a_rule_breaking_ticket_fails_the_recheck():
+    # M5: a stamp proves who signed, not that the rules ran (the Foreman can reach the key)
+    forged = stamped_ticket(observed="The check sends quantity 8675309 and expects it back.")
+    events = clean_events()[:-2] + [msg("Foreman", "@Builder [TICKET] " + forged), clean_events()[-1]]
+    assert run_audit(events)["violations"] == []                     # stamp alone: looks fine
+    r = run_audit(events, requirements=REQUIREMENTS)
+    assert r["tickets_rechecked"] == 1
+    assert any("fails warden rule 4 on re-check" in v for v in r["violations"])
+    assert run_audit(clean_events(), requirements=REQUIREMENTS)["violations"] == []
+
+
+def test_ticket_tag_in_any_case_and_duplicate_keys():
+    # M1: [ticket] is still a ticket; a repeated key is refused
+    good = stamped_ticket()
+    lower = clean_events()[:-2] + [msg("Foreman", "@Builder [ticket] " + good[:-1] + ',"stamp":"x"}'),
+                                   clean_events()[-1]]
+    assert any("ticket" in v and "rule1" in v for v in run_audit(lower)["violations"])
+    dup = good.replace("{", '{"observed":"anything at all",', 1)
+    events = clean_events()[:-2] + [msg("Foreman", "@Builder [TICKET] " + dup), clean_events()[-1]]
+    assert any("repeats a key" in v for v in run_audit(events)["violations"])

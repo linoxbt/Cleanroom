@@ -44,7 +44,7 @@ STAMP_PREFIX = f"WARDEN-OK {cc.FORMAT_VERSION} "
 STAMP_RE = re.compile(r"^WARDEN-OK v1 ([0-9a-f]{64})$")
 
 FREE_TEXT_FIELDS = ("clause_ref", "observed", "example")
-NUMBER_FIELDS = ("observed", "example")
+NUMBER_FIELDS = ("clause_ref", "observed", "example")
 FINGERPRINT_FIELDS = ("clause_ref", "clause_quote", "observed", "example")
 
 _CODE_FENCE = re.compile(r"`{3}|~{3}")
@@ -77,6 +77,11 @@ def load_schema() -> dict:
 # ---------------------------------------------------------------------- rules
 
 
+def _whole_phrase_in(phrase: str, text: str) -> bool:
+    """The phrase occurs in text as whole words: 'tem' is not in 'items'."""
+    return re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text) is not None
+
+
 def _numbers(text: str) -> set[str]:
     return {m.group(0) for m in _NUMBER.finditer(text)}
 
@@ -96,14 +101,20 @@ def check_rules(draft, requirements: str, fingerprints: set[bytes], salt: bytes,
     if id_milestone != int(draft["milestone"]):
         raise Block("1b", f"ticket_id milestone {id_milestone} != milestone {int(draft['milestone'])}")
 
+    requirements = cc.fold(requirements)
     req_norm = cc.normalize_ws(requirements)
-    if cc.normalize_ws(draft["clause_quote"]) not in req_norm:
+    if cc.normalize_ws(cc.fold(draft["clause_quote"])) not in req_norm:
         raise Block("2", "clause_quote is not a verbatim substring of the requirements")
 
+    req_chars = set(requirements)
     for field in FREE_TEXT_FIELDS:
         text = draft.get(field)
         if text is None:
             continue
+        text = cc.fold(text)
+        foreign = sorted({ch for ch in text if ch.isalnum() and not ch.isascii() and ch not in req_chars})
+        if foreign:
+            raise Block("3", f"{field}: letters or digits outside ASCII that the requirements do not use")
         if _CODE_FENCE.search(text):
             raise Block("3", f"{field}: code fence")
         if _BRACKETS.search(text):
@@ -115,7 +126,7 @@ def check_rules(draft, requirements: str, fingerprints: set[bytes], salt: bytes,
         for pattern in _QUOTED:
             for m in pattern.finditer(text):
                 literal = cc.normalize_ws(m.group(1))
-                if literal and literal not in req_norm:
+                if literal and not _whole_phrase_in(literal, req_norm):
                     raise Block("3", f"{field}: quoted literal not found in the requirements")
 
     req_numbers = _numbers(requirements)
@@ -123,6 +134,7 @@ def check_rules(draft, requirements: str, fingerprints: set[bytes], salt: bytes,
         text = draft.get(field)
         if text is None:
             continue
+        text = cc.fold(text)
         missing = sorted(_numbers(text) - req_numbers)
         if missing:
             raise Block("4", f"{field}: number(s) not in the requirements: {', '.join(missing)}")
@@ -172,8 +184,8 @@ def verify_ticket(ticket, key: bytes, schema: dict) -> tuple[bool, str]:
 def _read_ticket(arg: str):
     raw = sys.stdin.read() if arg == "-" else cc.read_text(Path(arg))
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+        return cc.loads_strict(raw)
+    except (json.JSONDecodeError, cc.DuplicateKeyError):
         return _INVALID
 
 

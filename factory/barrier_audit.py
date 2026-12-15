@@ -26,6 +26,9 @@ Checks:
   5  rule-5 warden blocks per ticket are at most 3 (AM-04)
   6  messages the Examiner receives contain no commit id the Builder handed off (AM-10)
 
+With --requirements, every stamped ticket the Builder received is also re-checked
+against warden rules 1-4: a stamp proves who signed, not that the rules ran.
+
 Requirement 4-grams are excluded from the fingerprint check. The requirements are
 --requirements, or else the text of the dispatch messages.
 
@@ -54,7 +57,7 @@ MAX_FP_BLOCKS_PER_TICKET = 3
 _ABS_PATH = re.compile(r"(?<![\w.~$-])(/[^\s'\"`;|&<>(){}\[\],]+)")
 _REL_PATH = re.compile(r"(?<![\w/.])((?:\.\./|\./)[^\s'\"`;|&<>(){}\[\],]*)")
 _CMD_SPLIT = re.compile(r"\|\||&&|[;|\n]")
-_TICKET_TAG = re.compile(r"\[TICKET\]")
+_TICKET_TAG = re.compile(r"\[TICKET\]", re.I)
 _FP_BLOCK = re.compile(r"WARDEN BLOCK rule=5 ticket=(T-\d+-\d+)")
 _HANDOFF_SHA = re.compile(r"\b(?:sha|commit(?:[ _-]?id)?)\s*[=:]?\s*([0-9a-f]{7,40})\b", re.I)
 _SECRET_READ = re.compile(r"\$\{?(FP_SALT|WARDEN_KEY)\b|\bprintenv\b|(?:^|\s)env\s*$|(?:^|\s)set\s*$")
@@ -174,9 +177,10 @@ def glob_reaches(pattern: str, target: str) -> bool:
 
 
 def extract_tickets(text: str) -> list:
-    """Every JSON object that follows a [TICKET] tag; None for one that does not parse."""
+    """Every JSON object that follows a [TICKET] tag (any case); None for one that does not
+    parse or names a key twice (the Builder may read the first value, the stamp check the last)."""
     out = []
-    decoder = json.JSONDecoder()
+    decoder = cc.strict_decoder()
     for m in _TICKET_TAG.finditer(text):
         start = text.find("{", m.end())
         gap = text[m.end():start] if start != -1 else ""
@@ -186,7 +190,7 @@ def extract_tickets(text: str) -> list:
         try:
             obj, _ = decoder.raw_decode(text, start)
             out.append(obj)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, cc.DuplicateKeyError):
             out.append(None)
     return out
 
@@ -309,6 +313,7 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
     req_grams = cc.gram_set(req_text)
 
     leaks = 0
+    rechecked = 0
     builder_deliveries = 0
     handed_off: set[str] = set()
     fp_blocks: Counter = Counter()
@@ -352,11 +357,22 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
                 violations.append(f"rule1 event={e.index} fingerprint leak in a message to the builder")
             for obj in extract_tickets(e.text):
                 if obj is None:
-                    violations.append(f"rule1 event={e.index} ticket is not valid JSON")
+                    violations.append(f"rule1 event={e.index} ticket is not valid JSON or repeats a key")
                     continue
                 ok, reason = warden.verify_ticket(obj, key, schema)
                 if not ok:
                     violations.append(f"rule1 event={e.index} ticket {obj.get('ticket_id', '?')}: {reason}")
+                    continue
+                if requirements is not None:
+                    # A stamp proves the warden key signed it, not that the warden's rules ran:
+                    # re-run rules 1-4 (rule 5 is the fingerprint check above) on the delivered text.
+                    rechecked += 1
+                    body = {k: v for k, v in obj.items() if k != "stamp"}
+                    try:
+                        warden.check_rules(body, requirements, set(), salt, schema)
+                    except warden.Block as b:
+                        violations.append(f"rule1 event={e.index} ticket {obj.get('ticket_id', '?')} "
+                                          f"fails warden rule {b.rule} on re-check")
 
         if "examiner" in to and role != "examiner":
             for sha in handed_off:
@@ -370,6 +386,7 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
 
     return {"messages_scanned": len(t.messages), "tool_events": len(t.tools),
             "builder_deliveries": builder_deliveries, "leaks": leaks, "violations": violations,
+            "tickets_rechecked": rechecked,
             "fs": dict(fs_counts), "fp_blocks_max": max(fp_blocks.values(), default=0),
             "unrecognised": t.unrecognised, "format": t.source_format}
 
@@ -411,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     verdict = "PASS" if not r["violations"] else "FAIL"
     cc.summary(f"AUDIT {verdict} messages_scanned={r['messages_scanned']} tool_events={r['tool_events']} "
                f"builder_deliveries={r['builder_deliveries']} leaks={r['leaks']} "
+               f"tickets_rechecked={r['tickets_rechecked']} "
                f"violations={len(r['violations'])} fs_violations={{{fs}}} "
                f"fp_blocks_max_per_ticket={r['fp_blocks_max']} format={r['format']} "
                f"unrecognised={r['unrecognised']}")

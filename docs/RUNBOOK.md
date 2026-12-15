@@ -20,7 +20,8 @@ repo clone at `~/submission` (S below).
 5. Export the full transcript as `room-r0.json`, then:
    ```bash
    python3 F/factory/barrier_audit.py --transcript room-r0.json --seats /factory/ws-foreman/seats.json \
-       --fingerprints-dir /factory/artifacts/fp --root /factory          # must be leaks=0, violations=0
+       --fingerprints-dir /factory/artifacts/fp --root /factory \
+       --requirements F/rehearsal/toy-requirements.md     # must be leaks=0, violations=0, tickets_rechecked>0
    python3 F/factory/metrics.py --transcript room-r0.json --seats /factory/ws-foreman/seats.json --out r0-metrics.md
    ```
 6. Fix every approval prompt (standing answers) and every stall. Repeat until a full rehearsal has
@@ -107,7 +108,8 @@ cp ~/room.json . && cp /factory/ws-foreman/rulings/RULINGS.md rulings/
    ```bash
    set -a; . /factory/ws-foreman/.keys/cleanroom.env; set +a
    python3 F/factory/barrier_audit.py --transcript room.json --seats /factory/ws-foreman/seats.json \
-       --fingerprints-dir /factory/artifacts/fp --root /factory > reports/audit.txt
+       --fingerprints-dir /factory/artifacts/fp --root /factory \
+       --requirements ~/exposure-task.md > reports/audit.txt   # the task text the seats were given
    for n in 1 2 3; do bash F/factory/clean_check.sh . stage-$n; done > reports/clean_check.txt
    python3 F/factory/ratchet.py check --repo . --upto <N> --frozen /factory/ws-foreman/logs/frozen.json \
        --counts "<from FINAL-REPORT>" > reports/ratchet.txt

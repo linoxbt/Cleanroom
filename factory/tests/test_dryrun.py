@@ -229,9 +229,10 @@ def test_audit_passes_on_the_dry_run(dryrun, run):
     r = run("barrier_audit.py", "--transcript", str(dryrun["transcript"]),
             "--seats", str(root / "ws-foreman" / "seats.json"),
             "--fingerprints-dir", str(root / "artifacts" / "fp"), "--root", str(root),
-            env=keys(root))
+            "--requirements", str(root / "ws-foreman" / "job" / "requirements.md"), env=keys(root))
     assert r.returncode == 0, r.stdout
     assert r.stdout.startswith("AUDIT PASS") and " leaks=0 " in r.stdout and "violations=0" in r.stdout
+    assert " tickets_rechecked=0 " not in r.stdout   # every delivered ticket went through the rules again
 
 
 def test_audit_catches_seeded_breaches(dryrun, run, tmp_path):

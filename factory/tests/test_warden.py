@@ -286,3 +286,74 @@ def test_cli_reads_draft_from_stdin(run, workspace):
             "--key-env", "WARDEN_KEY", env={"FP_SALT": TEST_SALT, "WARDEN_KEY": TEST_KEY},
             input=json.dumps(draft()))
     assert r.returncode == 0, r.stdout
+
+
+# ---- independent review findings M1, M2, M3, L1, L2 -----------------------------
+
+def test_duplicate_keys_are_refused_by_the_stamp_check(run, tmp_path):
+    # M1: json keeps the last duplicate; a reader may act on the first one
+    stamped = cc.canonical_json(warden.stamp(draft(), KEY)).decode()
+    forged = stamped.replace('{', '{"observed":"quantity 8675309 is what the check sends",', 1)
+    assert json.loads(forged)["observed"] == draft()["observed"]          # the trick, as reported
+    t = tmp_path / "t.json"
+    t.write_text(forged)
+    r = run("warden.py", "verify", "--ticket", str(t), env={"WARDEN_KEY": TEST_KEY})
+    assert r.returncode == 1, r.stdout
+    with pytest.raises(cc.DuplicateKeyError):
+        cc.loads_strict(forged)
+
+
+LEAK = "The write with retry key zebra-tango and expect identical receipt failed."
+
+
+def _fullwidth(text: str) -> str:
+    return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in text)
+
+
+@pytest.mark.parametrize("trick", [
+    _fullwidth,                                             # fullwidth forms
+    lambda t: t.replace("zebra", "zeb\u200bra"),             # zero-width space inside a word
+    lambda t: t.replace("tango", "tan\u00adgo"),             # soft hyphen
+    lambda t: t.replace("expect", "ex\u2060pect"),           # word joiner
+])
+def test_unicode_tricks_do_not_hide_a_leak(fps, trick):
+    # M2: the fold turns these back into the tokens the fingerprints were taken from
+    assert rule_of(draft(observed=LEAK), fps)[0] == "5"     # the plain leak is caught
+    assert rule_of(draft(observed=trick(LEAK)), fps)[0] in ("3", "5")
+
+
+def test_non_ascii_letters_need_a_reason(fps):
+    assert rule_of(draft(observed="A repeated write was applied twicе."), fps)[0] == "3"  # Cyrillic е
+    req = REQUIREMENTS + "R-1.4 A café name may hold accented letters.\n"
+    d = draft(observed="A café name with accents was refused.", clause_ref="R-1.4",
+              clause_quote="A café name may hold accented letters.")
+    assert warden.check_rules(d, req, fps, SALT, SCHEMA) is None
+
+
+def test_fullwidth_brackets_and_slashes_are_caught(fps):
+    assert rule_of(draft(observed="The reply to ／retry was ｛empty｝."), fps)[0] == "3"
+
+
+def test_clause_ref_numbers_must_come_from_the_requirements(fps):
+    # M3: clause_ref was exempt from rule 4
+    assert rule_of(draft(clause_ref="qty 8675309"), fps)[0] == "4"
+    assert rule_of(draft(clause_ref="R-1.1"), fps)[0] is None
+
+
+def test_quoted_literal_must_be_a_whole_phrase(fps):
+    # L1: 'tem' is a substring of "items" but not a phrase of the requirements
+    assert rule_of(draft(observed="The status was 'tem' for the batch."), fps)[0] == "3"
+    assert rule_of(draft(observed='The status was "rejected" for the batch.'), fps)[0] is None
+
+
+def test_probe_ids_have_one_form():
+    # L2: rule 3 recognises P-<m>-<n>, so that is the only id a probe may carry
+    with pytest.raises(cc.CliError):
+        cc.parse_probe_header("# id: dup-key-retry\n")
+    assert cc.parse_probe_header("# id: P-2-14\n")["id"] == "P-2-14"
+
+
+def test_ascii_text_is_unchanged_by_the_fold():
+    s = "R-1.1 Every write request carries a retry key."
+    assert cc.fold(s) == s and cc.tokens(s) == ["r", "1", "1", "every", "write", "request", "carries", "a",
+                                                  "retry", "key"]
