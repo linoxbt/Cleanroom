@@ -322,11 +322,11 @@ def test_unicode_tricks_do_not_hide_a_leak(fps, trick):
     assert rule_of(draft(observed=trick(LEAK)), fps)[0] in ("3", "5")
 
 
-def test_non_ascii_letters_need_a_reason(fps):
+def test_non_ascii_text_needs_a_reason(fps):
     assert rule_of(draft(observed="A repeated write was applied twicе."), fps)[0] == "3"  # Cyrillic е
-    req = REQUIREMENTS + "R-1.4 A café name may hold accented letters.\n"
+    req = REQUIREMENTS + "R-1.4 A café name may hold accented characters.\n"
     d = draft(observed="A café name with accents was refused.", clause_ref="R-1.4",
-              clause_quote="A café name may hold accented letters.")
+              clause_quote="A café name may hold accented characters.")
     assert warden.check_rules(d, req, fps, SALT, SCHEMA) is None
 
 

@@ -123,7 +123,7 @@ def normalize_ws(text: str) -> str:
 def fold(text: str) -> str:
     """Compatibility-normalise (NFKC) and drop invisible format characters (Unicode Cf).
 
-    Fullwidth and other look-alike forms become their ASCII letters, and zero-width
+    Fullwidth and other look-alike forms become their ASCII forms, and zero-width
     characters no longer split a word, so neither can slip text past a fingerprint
     or a rule. ASCII text is unchanged, which keeps every fixed vector valid.
     """

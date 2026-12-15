@@ -14,6 +14,10 @@ Each mutating operation: how it is safe to retry, and where its all-or-nothing b
 ## Invariants
 Every invariant stated anywhere in the requirements, and how each one is enforced.
 
+## Interface
+If the milestone has a user interface: each screen, how it shows loading, empty, error and
+success, and how it lays out on a narrow (390 px) and a wide (1280 px) screen. Otherwise "none".
+
 ## Later milestones
 One line each: how that milestone lands on this design without a rewrite.
 

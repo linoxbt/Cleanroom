@@ -43,6 +43,8 @@ The command card in your workspace gives the exact command for every factory too
   (c) the smallest design change that would, (d) whether that change adds needless complexity.
 - Block a design that builds for requirements nobody has given yet. A folder that already satisfies
   the next milestone in full is a defect.
+- When the milestone has a user interface, block a design that leaves out any of its loading, empty,
+  error or success states, or its narrow or wide layout.
 
 ## Serving the product
 - When the Builder hands off a commit, run the factory serve script for that commit and send the

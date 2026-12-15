@@ -7,5 +7,8 @@
 - An audit error, a late answer or a broken rule in a quarter is a defect: ticket it like a failed
   probe. Once the bar is met, lower quarter loss is the goal: ticket the largest losses first,
   always from the requirements text, never from the simulator's code.
+- The interface counts toward the score: every screen shows its loading, empty, error and success
+  states and works at narrow and wide widths. The Examiner checks both with its browser probes from
+  the first milestone that has an interface.
 - Save wall-clock time: run independent work in parallel, such as writing probes while the Builder
   designs. Run one supplied check or quarter at a time, never two at once.

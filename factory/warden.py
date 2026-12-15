@@ -114,7 +114,7 @@ def check_rules(draft, requirements: str, fingerprints: set[bytes], salt: bytes,
         text = cc.fold(text)
         foreign = sorted({ch for ch in text if ch.isalnum() and not ch.isascii() and ch not in req_chars})
         if foreign:
-            raise Block("3", f"{field}: letters or digits outside ASCII that the requirements do not use")
+            raise Block("3", f"{field}: non-ASCII word characters the requirements do not use")
         if _CODE_FENCE.search(text):
             raise Block("3", f"{field}: code fence")
         if _BRACKETS.search(text):
