@@ -32,3 +32,34 @@ Status values:
 | A21 | `usage.json` for OpenCode seats in the event's shape (AM-26) | P0 | kick-off | built | `pytest factory/tests/test_opencode_usage.py`; real run on the Dec 12 rehearsal database: `USAGE WRITTEN sessions=5 models=1` |
 | A22 | The dispatch names each stage file with a sha256 that matches the kit's `kickoff-manifest.json`, and never pastes later stages (AM-20) | P0 | kick-off | built | `make_dispatch.py --spec-dir ...` preview: the four hashes equal the manifest's. Pending: regenerate on the build machine with `/factory/kit` paths |
 | A23 | The event's `harness check` and `harness run --all --mode isolated` are clean on a fresh clone of the submission (AM-19) | P0 | R2 | open | needs the run |
+
+## Review log (Dec 15)
+
+An independent code review of the factory tools, then a fix and a regression test for each finding.
+Static analysis (`ruff`, now in CI) is clean, and the full suite passes with Docker, the container
+tests included.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| H1 | high | A served product had outbound network, and the audit never fingerprinted Builder tool output: a product could echo probe traffic back to the Builder | fixed | `svc.py` serves on `cleanroom-serve`, a bridge with no outbound route; the audit counts a Builder tool event matching ≥3 distinct probe fingerprints as a leak (`--tool-leak-min`) | `test_served_product_has_no_outbound_route`, `test_builder_tool_output_that_echoes_probe_traffic_is_a_leak` |
+| H2 | high | Audit missed tool calls nested in messages, tool calls by no known seat, relative paths after `cd`, globs outside the literal root, and path-taking tools | fixed | Nested calls inherit the sender; unknown-seat calls are violations; `cd` is followed through the command; globs are judged by what they can expand to; grep/glob/list walk from their path argument | `test_builder_reaches_by_relative_path_or_glob` (8 cases), `test_path_taking_tools_walk_from_their_path`, `test_nested_tool_call_*`, `test_tool_call_by_no_known_seat_*` |
+| M1 | medium | A stamped ticket could be altered with a repeated JSON key; `[ticket]` in lower case escaped the stamp check | fixed | Strict JSON (duplicate keys refused) in `warden.py verify` and the audit; the tag matches in any case | `test_duplicate_keys_are_refused_by_the_stamp_check`, `test_ticket_tag_in_any_case_and_duplicate_keys` |
+| M2 | medium | Fullwidth and zero-width characters slipped text past fingerprints and rule 3 | fixed | NFKC fold and format-character removal before tokenising and rules 2–4; non-ASCII word characters must occur in the requirements. ASCII is unchanged, so the fixed vectors hold | `test_unicode_tricks_do_not_hide_a_leak` (4 tricks), `test_fullwidth_brackets_and_slashes_are_caught` |
+| M3 | medium | `clause_ref` was exempt from rule 4 (numbers) | fixed | Rule 4 covers `clause_ref` | `test_clause_ref_numbers_must_come_from_the_requirements` |
+| M4 | medium | The Examiner could hand-pick the sealed list, choose the seed, change helper files after the commit, or reopen from a copied state | fixed | Seed is the milestone number (`--seed` removed); the split is re-derived at commit, verify and open; helper files are in the commitment; audit rule 7 allows one hash and one open per milestone, and the open must name the posted hash | `test_hand_picked_sealed_list_is_refused_at_commit`, `test_helper_files_are_frozen_by_the_commit`, `test_sealed_set_lines_are_checked` |
+| M5 | medium | The Foreman could edit its warden copy, or stamp a rule-breaking ticket with the key it can reach; the audit checked only the stamp | fixed | Seat tool copies installed read-only and denied to edit; the audit flags any change to them, and with `--requirements` re-runs warden rules 1–4 on every delivered ticket | `test_changing_the_factory_tools_is_flagged`, `test_a_forged_stamp_on_a_rule_breaking_ticket_fails_the_recheck`, `test_seat_tools_are_read_only_and_keys_private` |
+| L1 | low | Quoted-literal check was a substring test | fixed | Whole-phrase match | `test_quoted_literal_must_be_a_whole_phrase` |
+| L2 | low | Probe ids of any form, but rule 3 knows only `P-m-n` | fixed | `P-<milestone>-<seq>` enforced | `test_probe_ids_have_one_form` |
+| L3 | low | Key file briefly world-readable at creation | fixed | Created 0600 inside a 0700 directory; workspaces 0700 | `test_seat_tools_are_read_only_and_keys_private` |
+| L4 | low | `stage_check.py` passed the factory keys to the checker that runs Builder code | fixed | Child environment without `FP_SALT`/`WARDEN_KEY` | `test_the_checker_never_sees_the_factory_keys` |
+| — | lint | 14 static-analysis findings (unused imports, zip strictness, exception chaining) | fixed | `ruff check` clean, enforced in CI | CI |
+| — | packaging | The seed copied this repo's Apache 2.0 licence; the submission must be MIT | fixed (AM-29) | `SEED_MANIFEST` maps an MIT template to `LICENSE` | `test_seed_export_from_this_repo` |
+
+Accepted residual risks (by design, documented):
+- The Examiner writes the probes, so it could still steer which ones are sealed by choosing their
+  ids. The Examiner is the checker the factory trusts; a fixed public seed and a re-derived split
+  make any steering visible after the run.
+- On the host, the tool rules and the audit are the walls (AM-24). A seat running as the same
+  operating-system user can undo read-only modes; the audit is the backstop and reports it.
+- The Builder can reach a served product on localhost, as the Examiner does. Anything that reaches
+  its context that way is caught by the tool-output fingerprint check.

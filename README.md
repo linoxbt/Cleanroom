@@ -71,11 +71,11 @@ Each milestone is delivered as a self-contained `stage-N/` folder in the submiss
 
 The barrier is held in layers, so that no single control is trusted on its own.
 
-1. **Workspaces and tool rules.** Each seat runs in its own working directory with a generated OpenCode permission set (`factory/config/`). Reads, searches and shell access outside a seat's own area are denied, and the rules are ordered so the most specific match wins.
-2. **The warden.** `warden.py` validates every ticket against a JSON Schema, requires a verbatim quote from the requirements, rejects code, literals and numbers that do not appear in the requirements, and blocks any 4-gram that matches the Examiner's salted fingerprints. Accepted tickets carry an HMAC stamp; the Builder acts only on stamped tickets.
-3. **The sealed set.** `envelope.py` assigns a deterministic, seed-ordered share of the Examiner's probes to a sealed set and publishes its SHA-256 commitment before any code is written. The set can be opened exactly once, after the hash is re-verified.
-4. **Serving without source.** `svc.py` builds a committed folder in a container and hands the Examiner only an address, never a path, file or commit id.
-5. **The audit.** `barrier_audit.py` replays the exported room: fingerprint hits in anything the Builder received, unstamped tickets, out-of-bounds tool calls, cross-mentions, extra human messages and leaked commit ids. A clean run reports `leaks=0`.
+1. **Workspaces and tool rules.** Each seat runs in its own working directory with a generated OpenCode permission set (`factory/config/`). Reads, searches and shell access outside a seat's own area are denied, and the rules are ordered so the most specific match wins. The factory scripts each seat runs are installed read-only, and its rules deny editing them.
+2. **The warden.** `warden.py` validates every ticket against a JSON Schema, requires a verbatim quote from the requirements, rejects code, literals and numbers that do not appear in the requirements, and blocks any 4-gram that matches the Examiner's salted fingerprints. Text is Unicode-normalised first, so look-alike or invisible characters cannot hide a phrase, and a ticket that repeats a JSON key is refused. Accepted tickets carry an HMAC stamp; the Builder acts only on stamped tickets.
+3. **The sealed set.** `envelope.py` assigns a deterministic share of the Examiner's probes to a sealed set, seeded by the milestone number, and publishes its SHA-256 commitment before any code is written. The commitment covers the sealed probes and every helper file beside them; the split is re-derived at each step, so a hand-picked set is refused. The set can be opened exactly once, after the hash is re-verified.
+4. **Serving without source.** `svc.py` builds a committed folder in a container and hands the Examiner only an address, never a path, file or commit id. The product runs on a network with no outbound route, so it cannot pass what it is asked to anyone.
+5. **The audit.** `barrier_audit.py` replays the exported room: fingerprint hits in anything the Builder received, by message or through its own tools; tickets with a bad stamp, re-checked against the warden's rules; out-of-bounds tool calls, including relative paths, globs and path-taking tools; changes to the factory scripts; key-file reads; cross-mentions; extra human messages; leaked commit ids; and a sealed set posted or opened more than once. A clean run reports `leaks=0` and no violations.
 
 Where a control relies on the host rather than the operating system (BAND keeps OpenCode seats on the host), the documentation says so and the audit covers the gap. See `docs/SEATS.md` and `docs/spec/AMENDMENTS-v1.1.md` (AM-24).
 
@@ -212,7 +212,7 @@ CI (`.github/workflows/factory-tests.yml`) runs the suite on Python 3.11 and 3.1
 
 | Document | Contents |
 |---|---|
-| `docs/spec/AMENDMENTS-v1.1.md` | Amendments AM-01 to AM-29 to the v1.0 build spec, including the reconciliation with the official kickoff kit |
+| `docs/spec/AMENDMENTS-v1.1.md` | Amendments AM-01 to AM-30 to the v1.0 build spec, including the reconciliation with the official kickoff kit |
 | `docs/PHASES.md` | The eight build phases, what each delivers and which criteria it closes |
 | `docs/DAY0.md` | Build-machine setup checklist |
 | `docs/SEATS.md` | Seat fields, workspace layout, wall proofs |
