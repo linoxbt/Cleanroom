@@ -164,27 +164,7 @@
     },
     {
       "action": "shell",
-      "resource": "*.keys/*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*.keys",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*.keys *",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*.keys'*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*.keys\"*",
+      "resource": "*.keys*",
       "effect": "deny"
     },
     {

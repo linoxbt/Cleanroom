@@ -212,7 +212,7 @@ CI (`.github/workflows/factory-tests.yml`) runs the suite on Python 3.11 and 3.1
 
 | Document | Contents |
 |---|---|
-| `docs/spec/AMENDMENTS-v1.1.md` | Amendments AM-01 to AM-34 to the v1.0 build spec, including the reconciliation with the official kickoff kit |
+| `docs/spec/AMENDMENTS-v1.1.md` | Amendments AM-01 to AM-35 to the v1.0 build spec, including the reconciliation with the official kickoff kit |
 | `docs/PHASES.md` | The eight build phases, what each delivers and which criteria it closes |
 | `docs/DAY0.md` | Build-machine setup checklist |
 | `docs/SEATS.md` | Seat fields, workspace layout, wall proofs |

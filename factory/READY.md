@@ -189,3 +189,22 @@ secrets scan and the seed export are clean; the Dec 12 replay gives the same fin
 | R5-4 | high (earlier) | `Object.keys(` and `d.keys()` counted as reading the key folder, in the audit and the tool rules | fixed | The key folder is matched as a path (`.keys/`, `.keys` before a space, quote or the end, `cleanroom.env`) | `test_ordinary_one_liners_are_clean`, config verdicts |
 | R5-5 | medium (earlier) | The Foreman running the audit as its card shows counted as touching the fingerprint folder | fixed | The audit script is allowed there, like the warden | `test_the_foreman_running_the_audit_on_its_card_is_clean` |
 | M3 rest | medium | A ticket whose first field holds many `{` was missed | fixed | Up to 64 braces before each ticket key are tried | `test_a_ticket_with_braces_in_a_field_is_still_found` |
+
+### Verification of the fifth pass (Dec 15)
+
+A scoped review of the fifth-pass commit alone, high severity only, found 3 regressions it
+caused and 1 earlier hole it widened. Each has a fix and regression tests (16 of the new tests
+fail on the fifth-pass code). The full suite passes with Docker (745 tests); `ruff`, the config
+check, the mandate lint (both lists), the secrets scan and the seed export are clean; the Dec 12
+replay gives the same findings on the fifth-pass and the current code.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| V5-1 | high | `cd .keys` + newline + `(rev *)` read a key file past both the tool rules and the audit (a newline before `(` looked like `d.keys (`) | fixed | Tool rules deny any `.keys` again (inline `Object.keys(` is refused; seats put such code in a file). The audit ignores `.keys` only as a method call: after a name and straight before `(` | `test_the_key_folder_in_any_shell_form_is_a_key_read` (16), config verdicts |
+| V5-2 | high | Builder inline code reading another workspace through `Path('..')`, `os.path.join('..', ...)`, `r='/factory'` or `'ws-'+'examiner'` was no longer flagged | fixed | Any path literal in inline code that resolves to the root, or to or into another seat's workspace, counts, and so does a literal that starts another seat's workspace name; paths inside the seat's workspace stay clean | `test_inline_code_naming_a_path_outside_the_workspace_counts` (5), `test_inline_code_inside_the_workspace_stays_clean` (3) |
+| V5-3 | high | `ls "$(curl -s localhost:18080/...)"` counted as a plain-text command, so contact went unflagged (also `cd`, `pwd`, `echo` with a substitution) | fixed | A command with `$(`, a backtick, `<(` or `>(` is never plain text | `test_a_substitution_inside_a_text_command_is_contact` (5) |
+| V5-4 | high (earlier, widened) | The Foreman read fingerprints unflagged by naming `warden.py` or `barrier_audit.py` in a comment | fixed | The exemption holds only when every command naming the fingerprint folder is a run of one of those scripts, with no substitution | `test_the_foreman_naming_a_script_does_not_excuse_a_fingerprint_read` (5), `test_the_foreman_card_check_with_fingerprints_is_clean` |
+
+Checked and not high: bare served-port false positives (`git checkout a18080f`) are possible but
+the Builder's tool rules already refuse any command with a served port; no command card or doc
+uses an abbreviated flag; 64 braces per ticket key is a constant-factor cost (capped decodes).

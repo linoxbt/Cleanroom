@@ -56,10 +56,9 @@ def walls(*dirs: str) -> list[Rule]:
 
 
 SECRETS: list[Rule] = [(t, "*.keys*", "deny") for t in PATH_TOOLS] + [
-    # the key folder by path (`.keys/`, `.keys` at the end or before a space or quote), not
-    # `Object.keys(` or `d.keys()` in inline code
-    ("bash", "*.keys/*", "deny"), ("bash", "*.keys", "deny"), ("bash", "*.keys *", "deny"),
-    ("bash", "*.keys'*", "deny"), ("bash", "*.keys\"*", "deny"), ("bash", "*cleanroom.env*", "deny"), ("bash", "printenv *", "deny"), ("bash", "env", "deny"),
+    # any `.keys` in a command: a path form list misses `cd .keys;cat *` and a newline before
+    # `(`. The cost is that inline code calling `Object.keys(` is refused; seats put it in a file.
+    ("bash", "*.keys*", "deny"), ("bash", "*cleanroom.env*", "deny"), ("bash", "printenv *", "deny"), ("bash", "env", "deny"),
     ("bash", "set", "deny"), ("bash", "*$FP_SALT*", "deny"), ("bash", "*$WARDEN_KEY*", "deny"),
     ("bash", "*/proc/*/environ*", "deny")]
 def tools_frozen(*dirs: str) -> list[Rule]:

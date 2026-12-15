@@ -89,8 +89,11 @@ CASES = {
         ("shell", "node -e \"require('fs').symlinkSync('/factory','f')\"", "deny"),
         ("shell", "curl -s http://172.31.250.2:8000/", "deny"),
         ("shell", "npm install && npm test", "allow"),
-        ("shell", "node -e \"console.log(Object.keys(require('./package.json')))\"", "allow"),  # review 5
+        # review 5 verification, H1: any `.keys` is refused; inline Object.keys( is the cost
+        ("shell", "node -e \"console.log(Object.keys(require('./package.json')))\"", "deny"),
         ("shell", "ls .keys", "deny"),
+        ("shell", "cd .keys\n(rev *)", "deny"),
+        ("shell", "cd .keys;cat *", "deny"),
         ("shell", "git log --oneline -5", "allow"),
     ],
     "examiner": [
