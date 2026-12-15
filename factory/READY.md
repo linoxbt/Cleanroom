@@ -58,7 +58,7 @@ tests included.
 Accepted residual risks (by design, documented):
 - The Examiner writes the probes, so it could still steer which ones are sealed by choosing their
   ids. The Examiner is the checker the factory trusts; a fixed public seed and a re-derived split
-  make any steering visible after the run.
+  let reviewers see any steering after the run.
 - On the host, the tool rules and the audit are the walls (AM-24). A seat running as the same
   operating-system user can undo read-only modes; the audit is the backstop and reports it.
 - The Builder can reach a served product on localhost, as the Examiner does. Anything that reaches
