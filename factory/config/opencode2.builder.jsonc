@@ -216,6 +216,16 @@
       "action": "shell",
       "resource": "chmod *ws-builder/.cleanroom*",
       "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*18080*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*18081*",
+      "effect": "deny"
     }
   ]
 }

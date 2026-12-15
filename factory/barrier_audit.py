@@ -525,6 +525,23 @@ def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
     return out
 
 
+SERVE_PORTS = ("18080", "18081")   # the command card's serve and control ports
+_SEALED_LIST = re.compile(r"\bm(\d+)\.sealed\b")
+
+
+def _served_ports(text: str) -> set[str]:
+    """Ports the served product listens on: svc.py up --port/--control-port, [SERVE] url/reset."""
+    out = set()
+    if "svc.py" in text:
+        for m in re.finditer(r"--(port|control-port)[ =](\d{2,5})\b", text):
+            out.add(m.group(2))
+            if m.group(1) == "port" and "--control-port" not in text:
+                out.add(str(int(m.group(2)) + 1))
+    if "[SERVE]" in text:
+        out |= set(re.findall(r"\b(?:url|reset)=https?://[^\s:/]+:(\d{2,5})", text))
+    return out
+
+
 def _ratio(text: str) -> str | None:
     """A ratio as the factory writes it (0.30), or None when the room's text is not one."""
     try:
@@ -597,10 +614,23 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
     handed_off: set[str] = set()
     fp_blocks: Counter = Counter()
     builder_own: set[bytes] = set()
+    serve_ports: set[str] = set(SERVE_PORTS)
 
     for e in t.events:
         role = seats.role(e.sender)
         if e.kind == "tool":
+            if role == "foreman":
+                serve_ports |= _served_ports(e.input)
+            if role == "builder":
+                hit = next((p for p in sorted(serve_ports) if re.search(rf"(?<!\d){p}(?!\d)", e.input)), None)
+                if hit:
+                    violations.append(f"rule2 event={e.index} builder contacted the served product (port {hit})")
+            if role == "examiner":
+                for m in _SEALED_LIST.findall(e.input):
+                    if m not in sealed_open and re.search(r"\bprobe_runner\b", e.input):
+                        violations.append(f"rule7 event={e.index} examiner ran the milestone {m} sealed "
+                                          "probes before opening them")
+                        break
             if role not in ("foreman", "builder", "examiner"):
                 violations.append(f"rule2 event={e.index} tool call by no known seat "
                                   f"(sender {e.sender or 'missing'}): fix the adapter or seats.json")
@@ -631,6 +661,8 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
             builder_own |= cc.fingerprint_digests(salt, e.text, req_grams)
         if role == "examiner":
             violations += sealed_violations(e, sealed_hash, sealed_open, dispatch_ratio)
+        if role in ("foreman", "examiner"):
+            serve_ports |= _served_ports(e.text)
         if "builder" in to and "examiner" in to:
             violations.append(f"rule3 event={e.index} message mentions both builder and examiner")
         if role in ("builder", "examiner") and to - {"foreman", role}:

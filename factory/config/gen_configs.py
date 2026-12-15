@@ -66,7 +66,9 @@ RUNTIMES: list[Rule] = [("bash", f"{t} *", "deny")
 
 RULES: dict[str, list[Rule]] = {
     "builder": base() + walls("ws-examiner", "ws-foreman", "artifacts", "kit") + RUNTIMES + SECRETS
-    + tools_frozen("ws-builder/.cleanroom"),
+    + tools_frozen("ws-builder/.cleanroom")
+    # the served product's ports: what reaches them is probe traffic, never the Builder's to read
+    + [("bash", f"*{port}*", "deny") for port in ("18080", "18081")],
     "examiner": base() + [
         ("external_directory", "/factory/artifacts/fp/*", "allow"),
         ("read", "/factory/artifacts/fp/*", "deny"),  # the Examiner writes fingerprints, never reads them back

@@ -193,10 +193,7 @@ def _tool_shape(node: dict) -> dict | None:
     OpenAI-style calls ({"id", "function": {"name", "arguments"}})."""
     state = node.get("state")
     if isinstance(node.get("tool"), str) and isinstance(state, dict) and "input" in state:
-        out = state.get("output")
-        if out in (None, "") and isinstance(state.get("metadata"), dict):
-            out = state["metadata"].get("output")
-        return {"tool": node["tool"], "input": state.get("input"), "output": out,
+        return {"tool": node["tool"], "input": state.get("input"), "output": state.get("output"),
                 "id": node.get("callID") or node.get("id")}
     fn = node.get("function")
     if isinstance(fn, dict) and isinstance(fn.get("name"), str) and "arguments" in fn:

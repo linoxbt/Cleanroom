@@ -134,6 +134,9 @@ The factory scripts in this repo belong to the factory, not to the product: do n
 | Your own checks | whatever you write from the requirements, committed with the product |
 | Wall self-test | `python3 .cleanroom/selftest.py --role builder --root {root}` |
 
+Ports 18080 and 18081 are the factory's: never run anything on them or contact them. Run your own
+server on any other port.
+
 Hand off with: milestone, commit id, what changed, tickets addressed, what is unfinished.
 """,
 }

@@ -76,6 +76,8 @@ CASES = {
         ("webfetch", "https://example.invalid/", "deny"),
         ("edit", "/factory/ws-builder/.cleanroom/selftest.py", "deny"),   # M5: tools are run, not edited
         ("shell", "chmod u+w /factory/ws-builder/.cleanroom/selftest.py", "deny"),
+        ("shell", "curl -s http://127.0.0.1:18080/debug/log", "deny"),   # review 2: the served product
+        ("shell", "curl -s http://127.0.0.1:8000/health", "allow"),     # its own server on another port
         ("shell", "chmod +x stage-1/run.sh", "allow"),
     ],
     "examiner": [

@@ -61,5 +61,41 @@ Accepted residual risks (by design, documented):
   let reviewers see any steering after the run.
 - On the host, the tool rules and the audit are the walls (AM-24). A seat running as the same
   operating-system user can undo read-only modes; the audit is the backstop and reports it.
-- The Builder can reach a served product on localhost, as the Examiner does. Anything that reaches
-  its context that way is caught by the tool-output fingerprint check.
+- The Builder could reach a served product on localhost in host mode. Superseded by review 2: its
+  tool rules deny the serve ports and the audit flags any contact.
+
+## Review log, second pass (Dec 15)
+
+A second independent review re-tested every earlier fix and looked for regressions, running setup
+as an unprivileged user and replaying the real rehearsal room. Each finding below has a fix and a
+regression test that fails on the old code. The full suite passes with Docker (577 tests); `ruff`,
+the config check, the mandate lint (generic and task lists), the secrets scan and the seed export
+are clean. Replaying the Dec 12 rehearsal room removes 6 false positives and keeps its 8 real
+breaches.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| B1 | critical | Setup failed for any non-root user: the Builder's tool folder was sealed read-only before its command card was written | fixed | `.cleanroom` is made writable at the start of a run and sealed after the card and mandate are in place | `test_setup_runs_and_reruns_as_an_unprivileged_user` (runs as `nobody`: setup, re-run with mandates, `--fresh`) |
+| B2 | high | Git run inside the Builder's repository (freeze, serve, stage check) ran programs its `.git/config` names (fsmonitor, hooks, filters) in processes holding the keys | fixed | Factory scripts read the Builder's repository only through a private `clone --mirror --no-local` with program-running settings overridden and keys scrubbed; the freeze note hashes worktree bytes instead of `git status`; `bin/fx` loads keys only for the warden, fingerprint and audit scripts | `test_builder_git_config_never_runs_in_factory_scripts` (4 paths), `test_fx_wrapper_loads_keys_without_exposing_them` |
+| B3 | high | The tool-output leak check failed ordinary Builder work: its own tests share stock idioms with probes | fixed | Only tool output is scored, minus wording the Builder wrote itself | `test_builder_own_code_is_not_a_tool_leak`, `test_builder_writing_probe_like_code_is_judged_by_output_only` |
+| B4 | high | The audit flagged reads the seats are told to make (Foreman: kit and check logs; Examiner: kit challenges); requirements could not span files | fixed | The audit mirrors the seats' tool rules; `--requirements` takes several files or folders | `test_reads_the_seats_are_told_to_make_are_allowed` (6), `test_reads_outside_the_seats_rules_stay_flagged` (5), `test_requirements_can_come_from_several_files_and_folders` |
+| B5 | high | Shell forms hid reach: subshells, `{ }`, `cd --`, `sh -c`, walks after `cd` with no path | fixed | Commands are parsed into simple commands with the directory each runs in; shell `-c` and `eval` bodies are followed; a walk with no path starts at the current directory | `test_builder_reach_through_shell_forms_is_flagged` (13), `test_builder_ordinary_shell_work_is_not_flagged` (6) |
+| H1 rest | high | The Builder could contact the served product directly in host mode | fixed | Builder tool rules deny the serve ports; the audit learns served ports from the room and flags any Builder contact; the Builder's card names the ports | `test_builder_contacting_the_served_product_is_flagged` (3), `test_served_ports_are_learned_from_the_room`, config verdicts |
+| B6 | medium | Tamper rule false positives: `sed -n`/`perl -ne` reads, copies out of the tools folder | fixed | Copy destination by position (`-t` aware); sed/perl count only with `-i`; inline interpreter writes are caught | `test_tamper_rule_ignores_ordinary_reads_and_copies` (7), `test_tamper_rule_catches_changes_in_any_form` (8) |
+| B7 | medium | Code content (relative imports) in a written file read as a path breach | fixed | Write/edit tools are judged by their target path | `test_builder_writing_relative_imports_is_not_a_path_breach` |
+| B8 | medium | Untagged tickets escaped the stamp check | fixed | Any JSON object with a `ticket_id` or `stamp` in a message to the Builder is checked; mandate and card say to tag | `test_untagged_tickets_are_checked_too`, `test_extract_tickets_finds_tagged_untagged_and_broken` |
+| B9 | medium | Every non-probe file was frozen (an edited index blocked the open); a malformed probe id was skipped | fixed | Notes, hidden files and caches are not helpers; a new helper is refused unless it is in a later milestone's `m<k>/`; a malformed id is refused | `test_helper_files_are_frozen_by_the_commit`, `test_malformed_probe_id_is_refused_not_skipped` |
+| B10 | medium | OpenCode tool parts and OpenAI tool calls were dropped silently | fixed | Both shapes are read (results joined by call id); an unreadable tool-shaped object counts as unrecognised | `test_opencode_and_openai_tool_shapes_are_read` |
+| B11 | low | Odd room text crashed the audit | fixed | Bad ratios are reported as violations; malformed events are a clean error | `test_odd_room_text_is_reported_not_crashed`, `test_malformed_normalised_events_are_a_clean_error` |
+| M2/L2 rest | low | Grapheme joiner and variation selectors split words; Unicode dashes hid probe ids; `«»` quotes were not literals | fixed | The fold drops combining marks and maps every dash to `-`; ten quote styles are literals | `test_unicode_tricks_do_not_hide_a_leak` (6), `test_probe_ids_with_unicode_dashes_are_caught` (4), `test_other_quote_styles_are_literals_too` (5) |
+| M4 rest | low | Sealed probes could be run before the open | fixed | The audit flags a probe run on `mN.sealed` before that milestone's `[SEALED-OPEN]` | `test_running_sealed_probes_before_the_open_is_flagged` |
+
+Accepted after the second pass (documented, low):
+- Numbers spelled out in words pass rule 4. Rule 5 still fingerprints the sentence they sit in.
+- `envelope.py open --runner` runs the command the Examiner names; the command is in the room.
+- In host mode a served product could still resolve names or reach the host's own listeners
+  through its network's gateway (no route to the internet). Using that needs code planted in the
+  product and a listener on the host the Builder starts; the Builder's tool rules deny
+  container runtimes, and in the BAND Docker sandboxes (the intended setup) each seat has its own
+  network. Day-0 check on the run machine: `docker run --rm --network cleanroom-serve <image>
+  getent hosts example.com` should fail.

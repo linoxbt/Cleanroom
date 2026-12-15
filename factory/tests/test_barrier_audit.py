@@ -393,7 +393,7 @@ def test_builder_reaches_by_relative_path_or_glob(command):
     "ls /tmp/*.txt && cat ./design/TEMPLATE.md",
     "git commit -m 'stage-1: first cut of the api/handlers'",
     "cd ~ && cat notes/today.md",
-    "curl -s http://127.0.0.1:18080/a/b",
+    "curl -s http://127.0.0.1:8000/a/b",
 ])
 def test_builder_ordinary_relative_paths_and_globs_are_clean(command):
     assert rule2([tool("Builder", command)]) == [], command
@@ -550,7 +550,7 @@ def test_builder_reach_through_shell_forms_is_flagged(cmd):
     "cd stage-1 && grep -rn TODO .",
     "(cd stage-1 && npm test) && cat README.md",
     "grep -rn handler stage-1/src",
-    "find . -name '*.py' -newer stage-1/Dockerfile",
+    "find . -name '*.py' -type f -path './stage-1/*'",
     "sh -c 'cd stage-1 && make test'",
     "tar czf /tmp/out.tgz stage-1",
 ])
@@ -668,3 +668,30 @@ def test_odd_room_text_is_reported_not_crashed():
 def test_malformed_normalised_events_are_a_clean_error(events):
     with pytest.raises(tx.TranscriptError):
         tx._from_normalised({"format": tx.NORMALISED, "events": events})
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -s http://127.0.0.1:18080/debug/log",
+    "python3 -c \"import urllib.request as u; print(u.urlopen('http://localhost:18081/').read())\"",
+    "nc 127.0.0.1 18080",
+])
+def test_builder_contacting_the_served_product_is_flagged(cmd):
+    # Review 2, H1 residual (host mode): the Builder must not reach the product while it is probed
+    assert any("contacted the served product" in v for v in rule2([tool("Builder", cmd)]))
+
+
+def test_served_ports_are_learned_from_the_room():
+    ev = clean_events()
+    ev.insert(7, tool("Foreman", "bin/fx svc.py up --repo /factory/ws-builder --sha abc --folder stage-1 "
+                                 "--port 19500"))
+    ev.append(tool("Builder", "curl -s localhost:19501/x"))
+    assert any("port 19501" in v for v in run_audit(ev)["violations"])
+    assert not [v for v in run_audit(clean_events() + [tool("Builder", "npm start -- --port 8000")])["violations"]
+                if "served product" in v]
+
+
+def test_running_sealed_probes_before_the_open_is_flagged():
+    early = tool("Examiner", "bin/fx probe_runner.py --probes probes --list envelope/m1.sealed --url u")
+    assert any("sealed probes before opening" in v for v in run_audit(clean_events() + [early])["violations"])
+    after = clean_events() + [msg("Examiner", "@Foreman [SEALED-OPEN] milestone=1 sha256=" + "a" * 64), early]
+    assert not [v for v in run_audit(after)["violations"] if "before opening" in v]
