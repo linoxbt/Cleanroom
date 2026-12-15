@@ -129,7 +129,7 @@ def _loop(tmp, root, wf, wb, we, q, port, room):
     (we / "requirements.md").write_text(REQUIREMENTS)
     for pid, (req, cls, body) in PROBES.items():
         write_probe(we / "probes", pid, body, req=req, cls=cls)
-    room.run("Examiner", we, "bin/fx envelope.py split --probes probes --milestone 1 --ratio 0.20 --seed 1")
+    room.run("Examiner", we, "bin/fx envelope.py split --probes probes --milestone 1 --ratio 0.20")
     room.run("Examiner", we, "git add -A && git -c user.email=e@x.invalid -c user.name=e commit -qm 'probes m1'")
     out = room.run("Examiner", we, "bin/fx envelope.py commit --probes probes --milestone 1")
     sealed_line = lines_with(out, "[SEALED-HASH]")

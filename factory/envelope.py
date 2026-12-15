@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """envelope.py: sealed split, commit-reveal hash, one-time open (spec §6–§7, AM-11, AM-12).
 
-    envelope.py split  --probes ./probes --milestone N --ratio 0.30 [--seed N] [--state ./envelope]
+    envelope.py split  --probes ./probes --milestone N --ratio 0.30 [--state ./envelope]
     envelope.py commit --probes ./probes --milestone N [--state ./envelope]
     envelope.py open   --probes ./probes --milestone N --expect <sha256> --url <base>
                        [--reset <addr>] [--runner "<cmd with {url} {list} {reset}>"]
@@ -17,8 +17,13 @@ State directory (in the Examiner's workspace, committed to the probe repo):
 split   assigns every probe not yet assigned to an earlier milestone. A probe is
         sealed when it is among the first k ids ordered by
         sha256("<seed>:<id>"), with k = round(ratio * n), clamped to 1..n-1 when n >= 2.
-        The choice is deterministic and not under the Examiner's control. Re-splitting
-        is allowed only until the commit exists.
+        The seed is the milestone number, never a choice. commit, verify and open
+        re-derive the split from the two lists and refuse a hand-edited one, so anyone
+        can check the choice from the posted ratio and ids. Re-splitting is allowed
+        only until the commit exists.
+        Helper files under --probes (fixtures, shared modules, anything without a probe
+        header) that exist at commit time are hashed too and must not change until the
+        set is opened; helpers added later are new files.
 commit  prints the summary, then the exact [SEALED-HASH] line to post. It refuses to
         run twice for the same milestone.
 open    recomputes the hash from the files, compares it with --expect and with the
@@ -79,17 +84,42 @@ def sealed_choice(ids: list[str], ratio: float, seed: int) -> set[str]:
     return set(order[:k])
 
 
-def _sealed_entries(probes: Path, state: Path, m: int) -> list[tuple[str, bytes]]:
+def _sealed_entries(probes: Path, state: Path, m: int, ratio: float, seed: int) -> list[tuple[str, bytes]]:
     sealed_path = _p(state, m, "sealed")
     if not sealed_path.is_file():
         raise cc.CliError(f"no sealed list for milestone {m}; run split first")
+    sealed = probe_runner.read_id_list(sealed_path)
+    working = probe_runner.read_id_list(_p(state, m, "working"))
+    if set(sealed) != sealed_choice(sorted(set(sealed) | set(working)), ratio, seed):
+        raise _Refused("the sealed list is not the one the split rule gives for these probes")
     catalog = probe_runner.discover(probes)
     entries = []
-    for pid in probe_runner.read_id_list(sealed_path):
+    for pid in sealed:
         if pid not in catalog:
             raise _Refused(f"sealed probe {pid} is missing from the probe directory")
         entries.append((pid, catalog[pid].path.read_bytes()))
     return entries
+
+
+def helper_files(probes: Path) -> dict[str, str]:
+    """sha256 of every file under probes/ that is not itself a probe (fixtures, shared code)."""
+    probe_paths = {p.path.resolve() for p in probe_runner.discover(probes).values()}
+    out = {}
+    for f in sorted(probes.rglob("*")):
+        if not f.is_file() or f.resolve() in probe_paths or "__pycache__" in f.parts or f.suffix == ".pyc":
+            continue
+        out[f.relative_to(probes).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return out
+
+
+def _helpers_now(probes: Path, recorded: dict[str, str]) -> dict[str, str]:
+    now = {}
+    for rel in recorded:
+        f = probes / rel
+        if not f.is_file():
+            raise _Refused(f"helper file {rel} was removed after the commit")
+        now[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
+    return now
 
 
 class _Refused(Exception):
@@ -108,7 +138,7 @@ def _load_commit(state: Path, m: int) -> dict:
 
 def cmd_split(args) -> int:
     m, state = args.milestone, args.state
-    seed = args.milestone if args.seed is None else args.seed
+    seed = m  # fixed by protocol (the dispatch says so): the Examiner never picks it
     cc.format_ratio(args.ratio)
     if _p(state, m, "commit").exists():
         cc.summary(f"ENVELOPE REFUSED milestone={m} already committed; the split is final")
@@ -139,12 +169,20 @@ def cmd_commit(args) -> int:
     # Ratio and seed come from the split that produced the lists, never from flags.
     split = cc.load_json_file(split_path)
     ratio, seed = float(split["ratio"]), int(split["seed"])
-    entries = _sealed_entries(args.probes, state, m)
+    if seed != m:
+        cc.summary(f"ENVELOPE REFUSED milestone={m} split seed {seed} is not the milestone number")
+        return cc.EXIT_FAIL
+    try:
+        entries = _sealed_entries(args.probes, state, m, ratio, seed)
+    except _Refused as exc:
+        cc.summary(f"ENVELOPE REFUSED milestone={m} {exc}")
+        return cc.EXIT_FAIL
+    helpers = helper_files(args.probes)
     working_count = len(probe_runner.read_id_list(_p(state, m, "working")))
-    digest = cc.sealed_commit_hash(m, ratio, seed, entries)
+    digest = cc.sealed_commit_hash(m, ratio, seed, entries, helpers)
     record = {"milestone": m, "ratio": cc.format_ratio(ratio), "seed": seed, "sha256": digest,
-              "count": len(entries), "working_count": working_count, "format": cc.FORMAT_VERSION,
-              "committed_at": int(time.time())}
+              "count": len(entries), "working_count": working_count, "helpers": helpers,
+              "format": cc.FORMAT_VERSION, "committed_at": int(time.time())}
     _p(state, m, "commit").write_text(json.dumps(record, indent=2) + "\n")
     cc.summary(f"ENVELOPE COMMIT milestone={m} sha256={digest} count={len(entries)}")
     print(f"[SEALED-HASH] milestone={m}  sha256={digest}  count={len(entries)}  "
@@ -154,8 +192,12 @@ def cmd_commit(args) -> int:
 
 def _recompute(args) -> tuple[str, dict]:
     commit = _load_commit(args.state, args.milestone)
-    entries = _sealed_entries(args.probes, args.state, args.milestone)
-    digest = cc.sealed_commit_hash(args.milestone, float(commit["ratio"]), int(commit["seed"]), entries)
+    ratio, seed = float(commit["ratio"]), int(commit["seed"])
+    if seed != args.milestone:
+        raise _Refused(f"commit seed {seed} is not the milestone number")
+    entries = _sealed_entries(args.probes, args.state, args.milestone, ratio, seed)
+    helpers = _helpers_now(args.probes, commit.get("helpers", {}))
+    digest = cc.sealed_commit_hash(args.milestone, ratio, seed, entries, helpers)
     return digest, commit
 
 
@@ -228,7 +270,6 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("split")
     common(sp)
     sp.add_argument("--ratio", required=True, type=float)
-    sp.add_argument("--seed", type=int)
     cm = sub.add_parser("commit")
     common(cm)
     op = sub.add_parser("open")

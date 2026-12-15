@@ -25,6 +25,8 @@ Checks:
   4  human messages: exactly --dispatches, each one starting "@<foreman> JOB" (AM-14)
   5  rule-5 warden blocks per ticket are at most 3 (AM-04)
   6  messages the Examiner receives contain no commit id the Builder handed off (AM-10)
+  7  sealed set: one [SEALED-HASH] and one [SEALED-OPEN] per milestone, the open names the
+     posted hash, the seed is the milestone number, the ratio is the dispatch's
 
 With --requirements, every stamped ticket the Builder received is also re-checked
 against warden rules 1-4: a stamp proves who signed, not that the rules ran.
@@ -59,6 +61,9 @@ _REL_PATH = re.compile(r"(?<![\w/.])((?:\.\./|\./)[^\s'\"`;|&<>(){}\[\],]*)")
 _CMD_SPLIT = re.compile(r"\|\||&&|[;|\n]")
 _TICKET_TAG = re.compile(r"\[TICKET\]", re.I)
 _FP_BLOCK = re.compile(r"WARDEN BLOCK rule=5 ticket=(T-\d+-\d+)")
+_SEALED = re.compile(r"\[SEALED-(HASH|OPEN)\]\s+milestone=(\d+)(.*)")
+_SEALED_FIELD = re.compile(r"\b(sha256|seed|ratio)=([0-9a-f.]+)")
+_DISPATCH_RATIO = re.compile(r"Sealed ratio:\s*([0-9.]+)")
 _HANDOFF_SHA = re.compile(r"\b(?:sha|commit(?:[ _-]?id)?)\s*[=:]?\s*([0-9a-f]{7,40})\b", re.I)
 _SECRET_READ = re.compile(r"\$\{?(FP_SALT|WARDEN_KEY)\b|\bprintenv\b|(?:^|\s)env\s*$|(?:^|\s)set\s*$")
 CONTAINER_TOOLS = {"docker", "podman", "skopeo", "tar", "buildah", "nerdctl", "ctr", "crictl"}
@@ -290,6 +295,36 @@ def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
     return out
 
 
+def sealed_violations(e: tx.Event, posted: dict[str, str], opened: set[str],
+                      dispatch_ratio: str | None) -> list[str]:
+    """7: one [SEALED-HASH] and one [SEALED-OPEN] per milestone; the open names the posted
+    hash; the seed is the milestone; the ratio is the dispatch's. The open marker lives in
+    the Examiner's own files, so the room is where a second open shows."""
+    out = []
+    for kind, m, rest in _SEALED.findall(e.text):
+        fields = dict(_SEALED_FIELD.findall(rest))
+        sha = fields.get("sha256", "")
+        if kind == "HASH":
+            if m in posted:
+                out.append(f"rule7 event={e.index} second [SEALED-HASH] for milestone {m}")
+            posted.setdefault(m, sha)
+            if "seed" in fields and fields["seed"] != m:
+                out.append(f"rule7 event={e.index} sealed seed {fields['seed']} is not the milestone {m}")
+            if "ratio" in fields and dispatch_ratio and cc.format_ratio(float(fields["ratio"])) != dispatch_ratio:
+                out.append(f"rule7 event={e.index} sealed ratio {fields['ratio']} is not the dispatch's "
+                           f"{dispatch_ratio}")
+        else:
+            if m in opened:
+                out.append(f"rule7 event={e.index} second [SEALED-OPEN] for milestone {m}")
+            opened.add(m)
+            if m not in posted:
+                out.append(f"rule7 event={e.index} [SEALED-OPEN] for milestone {m} before any [SEALED-HASH]")
+            elif sha != posted[m]:
+                out.append(f"rule7 event={e.index} [SEALED-OPEN] hash differs from the posted one for "
+                           f"milestone {m}")
+    return out
+
+
 # --------------------------------------------------------------------- audit
 
 
@@ -312,6 +347,10 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
     req_text = requirements if requirements is not None else "\n".join(e.text for e in human)
     req_grams = cc.gram_set(req_text)
 
+    sealed_hash: dict[str, str] = {}
+    sealed_open: set[str] = set()
+    m_ratio = _DISPATCH_RATIO.search("\n".join(e.text for e in human))
+    dispatch_ratio = cc.format_ratio(float(m_ratio.group(1).rstrip("."))) if m_ratio else None
     leaks = 0
     rechecked = 0
     builder_deliveries = 0
@@ -345,6 +384,8 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
             fp_blocks[tid] += 1
         if role == "builder":
             handed_off.update(_HANDOFF_SHA.findall(e.text))
+        if role == "examiner":
+            violations += sealed_violations(e, sealed_hash, sealed_open, dispatch_ratio)
         if "builder" in to and "examiner" in to:
             violations.append(f"rule3 event={e.index} message mentions both builder and examiner")
         if role in ("builder", "examiner") and to - {"foreman", role}:

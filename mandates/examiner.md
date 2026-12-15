@@ -23,7 +23,7 @@ The command card in your workspace gives the exact command for every factory too
    handoff. Write probes for the current milestone and for every earlier one.
 2. Cover every probe class in the probe guide in your workspace.
 3. Tag each probe with the requirement it checks. Split the suite with the envelope script at the
-   sealed ratio given in the job's operating parameters, with the milestone number as the seed.
+   sealed ratio given in the job's operating parameters; the script takes the milestone number as the seed.
 4. Commit both sets, then post to the Foreman only the sealed set's hash line from the envelope script.
 
 ## Examining

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 
 import pytest
@@ -240,3 +242,47 @@ def test_runner_accepts_a_relative_probe_dir(run, tmp_path, toy_server, monkeypa
     r = run("probe_runner.py", "run", "--probes", "probes", "--url", toy_server["url"], cwd=tmp_path)
     assert r.returncode == 0, r.stdout
     assert r.stdout.startswith("PROBES pass=1/1")
+
+
+# ---- independent review finding M4 --------------------------------------------
+
+def test_hand_picked_sealed_list_is_refused_at_commit(run, suite):
+    r = env_cmd(run, suite, "split", "--milestone", "1", "--ratio", "0.30")
+    assert r.returncode == 0
+    sealed = suite / "envelope" / "m1.sealed"
+    working = suite / "envelope" / "m1.working"
+    s, w = sealed.read_text().split(), working.read_text().split()
+    sealed.write_text("\n".join(sorted([w[0]] + s[1:])) + "\n")      # swap one probe in by hand
+    working.write_text("\n".join(sorted([s[0]] + w[1:])) + "\n")
+    c = env_cmd(run, suite, "commit", "--milestone", "1")
+    assert c.returncode == 1 and "split rule" in c.stdout
+    assert not (suite / "envelope" / "m1.commit").exists()
+
+
+def test_the_seed_is_the_milestone_and_cannot_be_chosen(run, suite):
+    r = run("envelope.py", "split", "--milestone", "1", "--ratio", "0.30", "--seed", "77",
+            "--probes", str(suite / "probes"), "--state", str(suite / "envelope"))
+    assert r.returncode == 3                                          # the flag is gone
+    split_commit(run, suite)
+    record = json.loads((suite / "envelope" / "m1.commit").read_text())
+    assert record["seed"] == 1
+
+
+def test_helper_files_are_frozen_by_the_commit(run, suite, toy_server):
+    fixtures = suite / "probes" / "fixtures"
+    fixtures.mkdir()
+    (fixtures / "expected.json").write_text('{"total": 3}\n')
+    digest = split_commit(run, suite)
+    assert json.loads((suite / "envelope" / "m1.commit").read_text())["helpers"] == {
+        "fixtures/expected.json": hashlib.sha256(b'{"total": 3}\n').hexdigest()}
+    (fixtures / "later.json").write_text("{}\n")                       # a new helper is fine
+    assert env_cmd(run, suite, "verify", "--milestone", "1", "--expect", digest).returncode == 0
+    (fixtures / "expected.json").write_text('{"total": 4}\n')          # an existing one is not
+    assert env_cmd(run, suite, "verify", "--milestone", "1", "--expect", digest).returncode == 1
+    r = env_cmd(run, suite, "open", "--milestone", "1", "--expect", digest, "--url", toy_server["url"])
+    assert r.returncode == 1 and "TAMPERED" in r.stdout
+
+
+def test_no_helpers_keeps_the_hash_definition():
+    entries = [("P-1-1", b"x")]
+    assert cc.sealed_commit_hash(1, 0.3, 1, entries) == cc.sealed_commit_hash(1, 0.3, 1, entries, {})

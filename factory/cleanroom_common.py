@@ -269,10 +269,13 @@ def format_ratio(ratio: float) -> str:
     return f"{ratio:.2f}"
 
 
-def sealed_commit_hash(milestone: int, ratio: float, seed: int, entries: Iterable[tuple[str, bytes]]) -> str:
+def sealed_commit_hash(milestone: int, ratio: float, seed: int, entries: Iterable[tuple[str, bytes]],
+                       helpers: dict[str, str] | None = None) -> str:
     """AM-12: SHA-256 over the envelope text, sealed probes in byte-order of id.
 
     entries: (probe_id, file_bytes) for every sealed probe.
+    helpers: relative path -> sha256 of every non-probe file under the probe directory at
+    commit time. With none, the text (and so the fixed vector) is exactly as before.
     """
     items = sorted(entries, key=lambda e: e[0].encode("ascii"))
     ids = [i for i, _ in items]
@@ -281,6 +284,8 @@ def sealed_commit_hash(milestone: int, ratio: float, seed: int, entries: Iterabl
     lines = [f"cleanroom-envelope {FORMAT_VERSION}", f"milestone={int(milestone)}",
              f"ratio={format_ratio(ratio)}", f"seed={int(seed)}"]
     lines += [f"{pid} {hashlib.sha256(data).hexdigest()}" for pid, data in items]
+    lines += [f"helper {rel} {digest}" for rel, digest in sorted((helpers or {}).items(),
+                                                                key=lambda kv: kv[0].encode("utf-8"))]
     return hashlib.sha256(("\n".join(lines) + "\n").encode("utf-8")).hexdigest()
 
 

@@ -101,7 +101,7 @@ Never print, cat or echo anything under .keys.
 | Step | Command |
 |---|---|
 | Probe guide | `factory/probe-guide.md` |
-| Split milestone N | `bin/fx envelope.py split --probes probes --milestone N --ratio <sealed ratio> --seed N` |
+| Split milestone N | `bin/fx envelope.py split --probes probes --milestone N --ratio <sealed ratio>` (the seed is always N) |
 | Commit the split, get the hash line | `git add -A && git commit -m "probes mN" && bin/fx envelope.py commit --probes probes --milestone N` |
 | Fingerprint the probes | `bin/fx fingerprint.py export --probes probes --requirements <requirements file> --out {root}/artifacts/fp/mN.bin` |
 | Run the working set | `bin/fx probe_runner.py run --probes probes --url <url> --reset <reset> --list envelope/mN.working` |

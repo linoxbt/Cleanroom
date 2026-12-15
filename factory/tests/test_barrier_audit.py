@@ -407,3 +407,28 @@ def test_ticket_tag_in_any_case_and_duplicate_keys():
     dup = good.replace("{", '{"observed":"anything at all",', 1)
     events = clean_events()[:-2] + [msg("Foreman", "@Builder [TICKET] " + dup), clean_events()[-1]]
     assert any("repeats a key" in v for v in run_audit(events)["violations"])
+
+
+def test_sealed_set_lines_are_checked():
+    # M4: the open marker is in the Examiner's own files; the room shows a second open
+    h = "a" * 64
+    hash_line = msg("Examiner", f"@Foreman [SEALED-HASH] milestone=1  sha256={h}  count=3  working_count=7  "
+                                "ratio=0.30  seed=1")
+    open_line = msg("Examiner", f"@Foreman [SEALED-OPEN] milestone=1  sha256={h}  verified=yes  sealed_pass=3/3")
+    base = clean_events()
+    base[0] = msg("lino", "@Foreman JOB\n" + REQUIREMENTS + "\n- Sealed ratio: 0.30. Split seed: the milestone.")
+    base = [e for e in base if "[SEALED-HASH]" not in e.get("text", "")]
+
+    def r7(extra):
+        return [v for v in run_audit(base + extra)["violations"] if v.startswith("rule7")]
+
+    assert r7([hash_line, open_line]) == []
+    assert any("second [SEALED-OPEN]" in v for v in r7([hash_line, open_line, open_line]))
+    assert any("second [SEALED-HASH]" in v for v in r7([hash_line, hash_line, open_line]))
+    other = msg("Examiner", f"@Foreman [SEALED-OPEN] milestone=1  sha256={'b' * 64}  verified=yes")
+    assert any("differs from the posted" in v for v in r7([hash_line, other]))
+    assert any("before any [SEALED-HASH]" in v for v in r7([open_line]))
+    seeded = msg("Examiner", f"@Foreman [SEALED-HASH] milestone=1  sha256={h}  ratio=0.30  seed=7")
+    assert any("seed 7 is not the milestone" in v for v in r7([seeded]))
+    ratio = msg("Examiner", f"@Foreman [SEALED-HASH] milestone=1  sha256={h}  ratio=0.10  seed=1")
+    assert any("not the dispatch's 0.30" in v for v in r7([ratio]))

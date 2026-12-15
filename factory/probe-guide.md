@@ -44,6 +44,13 @@ interpretation: none | <the reading you chose, in one sentence>
   expected values in it. Assertion messages and tracebacks are never reported,
   only the exception type.
 
+## Helper files and the sealed set
+- Files under the probe directory that are not probes (fixtures, shared modules) are
+  frozen by the sealed commit: the envelope script hashes every one that exists when
+  you commit, and refuses to open if any of them changed.
+- A helper a later probe needs is a new file. Never edit or remove one after a commit.
+- Probe ids have one form: `P-<milestone>-<seq>`. The scripts refuse any other.
+
 ## Reports
 - Findings report: first the pass counts for each milestone, then one line per
   failure: `<probe id> | <requirement> | <class> | <one plain sentence>`.
