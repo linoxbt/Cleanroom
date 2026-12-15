@@ -79,6 +79,14 @@ CASES = {
         ("shell", "curl -s http://127.0.0.1:18080/debug/log", "deny"),   # review 2: the served product
         ("shell", "curl -s http://127.0.0.1:8000/health", "allow"),     # its own server on another port
         ("shell", "chmod +x stage-1/run.sh", "allow"),
+        # review 3, B-1/B-2: names, links and container addresses
+        ("shell", "python3 -c \"import os;os.chdir('..');print(open('ws-examiner/x').read())\"", "deny"),
+        ("shell", "cd .. && cat ws-foreman/notes.md", "deny"),
+        ("shell", "ln -s /factory f", "deny"),
+        ("shell", "mkdir x && ln -s .. x/up", "deny"),
+        ("shell", "curl -s http://172.18.0.2:8000/", "deny"),
+        ("shell", "npm install && npm test", "allow"),
+        ("shell", "git log --oneline -5", "allow"),
     ],
     "examiner": [
         ("edit", "probes/m1/p-1.py", "allow"),
@@ -301,6 +309,37 @@ def test_fx_wrapper_loads_keys_without_exposing_them(run, tmp_path, product_repo
         assert p.returncode == 3, bad
 
 
+def test_fx_runs_scripts_in_a_clean_fixed_environment(run, tmp_path, product_repo):
+    """Review 3, B-3: nothing the caller sets reaches a process that holds a key."""
+    root = tmp_path / "c"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wf, we = root / "ws-foreman", root / "ws-examiner"
+    probe = ("import os, sys\nprint(os.environ.get('FP_SALT', '')[:4], sorted(k for k in os.environ"
+             " if k.startswith(('PYTHON', 'LD_', 'BASH', 'EVIL'))), sys.flags.ignore_environment)\n")
+    (wf / "factory" / "warden.py").write_text(probe)
+    salt = next(line.split("=", 1)[1] for line in (wf / ".keys" / "cleanroom.env").read_text().splitlines()
+                if line.startswith("FP_SALT="))[:4]
+    # a planted sitecustomize on PYTHONPATH and a fake python3 first on PATH
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    (evil / "sitecustomize.py").write_text("print('PLANTED')\n")
+    (evil / "python3").write_text("#!/bin/sh\necho PLANTED\n")
+    (evil / "python3").chmod(0o755)
+    env = {**os.environ, "PYTHONPATH": str(evil), "PATH": f"{evil}:{os.environ['PATH']}",
+           "LD_PRELOAD": "", "BASH_ENV": str(evil / "sitecustomize.py"), "EVIL": "1", "FP_SALT": "x" * 64}
+    out = subprocess.run([str(wf / "bin" / "fx"), "warden.py"], capture_output=True, text=True, env=env).stdout
+    assert "PLANTED" not in out and out.split()[0] == salt and "[]" in out and out.strip().endswith("1")
+    # a key line in the setup file never replaces the key, and other names in it are ignored
+    env_file = we / ".cleanroom" / "env"
+    env_file.parent.mkdir(exist_ok=True)
+    env_file.write_text("FP_SALT=" + "0" * 64 + "\nPYTHONPATH=" + str(evil) + "\nCLEANROOM_TRACK=x y\n")
+    (we / "factory" / "fingerprint.py").write_text(
+        "import os\nprint(os.environ.get('FP_SALT', '')[:4], os.environ.get('PYTHONPATH'),"
+        " repr(os.environ.get('CLEANROOM_TRACK')))\n")
+    out = subprocess.run([str(we / "bin" / "fx"), "fingerprint.py"], capture_output=True, text=True).stdout.split()
+    assert out[0] == salt and out[1] == "None" and " ".join(out[2:]) == "'x y'"
+
+
 def test_fx_runs_real_warden(run, tmp_path, product_repo):
     """End to end on the seat layout: the Foreman checks a ticket with keys it never sees."""
     root = tmp_path / "w"
@@ -514,6 +553,7 @@ def test_setup_with_the_event_kit(run, tmp_path, product_repo):
     assert env["CLEANROOM_RESULT_REPO"] == str(root / "ws-builder")
     assert env["CLEANROOM_CHECKS_DIR"] == str(root / "artifacts" / "checks")
     assert env["CLEANROOM_KIT_PYTHON"] == "/opt/kit-venv/bin/python"
+    assert stat.S_IMODE((we / ".cleanroom" / "env").stat().st_mode) == 0o444   # review 3: sealed
     assert (we / "factory" / "stage_check.py").is_file()
     assert "bin/fx stage_check.py --stage N" in (we / "COMMANDS.md").read_text()
     # fx loads the non-secret config: the stage-check script sees it without flags

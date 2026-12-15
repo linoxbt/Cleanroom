@@ -50,10 +50,8 @@
     },
     "bash": {
       "*": "allow",
-      "*/factory/ws-examiner*": "deny",
-      "*../ws-examiner*": "deny",
-      "*/factory/ws-foreman*": "deny",
-      "*../ws-foreman*": "deny",
+      "*ws-examiner*": "deny",
+      "*ws-foreman*": "deny",
       "*/factory/artifacts*": "deny",
       "*../artifacts*": "deny",
       "*/factory/kit*": "deny",
@@ -74,7 +72,12 @@
       "*/proc/*/environ*": "deny",
       "chmod *ws-builder/.cleanroom*": "deny",
       "*18080*": "deny",
-      "*18081*": "deny"
+      "*18081*": "deny",
+      "*172.1?.*": "deny",
+      "*172.2?.*": "deny",
+      "*172.3?.*": "deny",
+      "ln *": "deny",
+      "* ln *": "deny"
     },
     "task": {
       "*": "allow"

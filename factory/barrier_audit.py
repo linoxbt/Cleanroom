@@ -144,6 +144,7 @@ def shell_segments(text: str, workdir: str, _depth: int = 0) -> list[tuple[list[
     `sh -c '...'`, `bash -c "..."` and `eval '...'` are all followed. A cwd of None means
     unknown (cd to ~ or a variable): relative words are then not resolved."""
     cwd: str | None = workdir or None
+    stack: list[str | None] = []      # cwd outside each open ( subshell
     lex = shlex.shlex(text.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     try:
@@ -153,7 +154,7 @@ def shell_segments(text: str, workdir: str, _depth: int = 0) -> list[tuple[list[
     out: list[tuple[list[str], str | None]] = []
     seg: list[str] = []
 
-    def flush() -> None:
+    def flush(sep: str = "") -> None:
         nonlocal cwd
         words = list(seg)
         seg.clear()
@@ -169,8 +170,10 @@ def shell_segments(text: str, workdir: str, _depth: int = 0) -> list[tuple[list[
             args = [w for w in words[1:] if not w.startswith("-") or w == "-"]
             dest = args[0] if args else "~"
             out.append((words, cwd))
-            if dest.startswith(("~", "$")) or dest == "-":
-                cwd = None
+            if sep == "&":
+                return                          # `cd x &` runs in the background: no effect here
+            if dest.startswith(("~", "$")) or dest == "-" or (cwd is None and not dest.startswith("/")):
+                cwd = None                      # unknown, and anything relative to it stays unknown
             else:
                 cwd = posixpath.normpath(posixpath.join(cwd or "/", dest))
             return
@@ -185,7 +188,12 @@ def shell_segments(text: str, workdir: str, _depth: int = 0) -> list[tuple[list[
 
     for t in toks:
         if t and set(t) <= _SEP_CHARS:
-            flush()
+            flush(t)
+            for ch in t:                        # a cd inside ( ... ) ends with the subshell
+                if ch == "(":
+                    stack.append(cwd)
+                elif ch == ")" and stack:
+                    cwd = stack.pop()
         else:
             seg.append(t)
     flush()
@@ -409,6 +417,14 @@ def fs_violations(e: tx.Event, role: str, seats: Seats, root: str) -> list[str]:
                 continue
             out.append(f"foreman touched {p}")
     out += reach_violations(e, role, ws, text)
+    out += link_violations(role, ws, text, root)
+    # Review 3: any way of spelling a path (os.chdir, a symlink, a variable, `| sh`) still has to
+    # name the workspace somewhere. Its name in the seat's own input is enough to flag the call.
+    folded = cc.fold(text).lower()
+    for f in forbidden:
+        name = posixpath.basename(f).lower()
+        if name in folded and not any(name in v for v in out):
+            out.append(f"{role} named {name} in a tool call")
     out += tool_tamper(e, role, ws, text)
     key_files = [f"{ws[r]}/.keys/cleanroom.env" for r in ("foreman", "examiner") if ws.get(r)]
     key_glob = any(glob_reaches(p, k) for p in command_paths(text, ws.get(role, ""), ws_names)
@@ -497,6 +513,26 @@ def tool_tamper(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
     return []
 
 
+def link_violations(role: str, ws: dict, text: str, root: str) -> list[str]:
+    """A symlink to the factory root, or to anything that holds or is inside a forbidden
+    workspace, lets later commands read it under a harmless name (`ln -s /factory f`)."""
+    forbidden = [ws[r] for r in FORBIDDEN.get(role, ()) if ws.get(r)]
+    out = []
+    for words, cwd in shell_segments(text, ws.get(role, "")):
+        if posixpath.basename(words[0]) != "ln":
+            continue
+        operands = [w for w in words[1:] if not w.startswith("-")]
+        sources = operands[:-1] if len(operands) > 1 else operands
+        for src in sources:
+            if not src.startswith("/") and cwd is None:
+                continue
+            target = posixpath.normpath(src if src.startswith("/") else posixpath.join(cwd, src))
+            if any(under(f, target) or under(target, f) for f in forbidden) or target == root.rstrip("/"):
+                out.append(f"{role} linked to {target}")
+                break
+    return out
+
+
 def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
     """2b: a tree walk started at an ancestor of a workspace the seat must not see.
     2c: a tool output that shows a file inside such a workspace (globs, `find /`, any route)."""
@@ -527,6 +563,38 @@ def reach_violations(e: tx.Event, role: str, ws: dict, text: str) -> list[str]:
 
 SERVE_PORTS = ("18080", "18081")   # the command card's serve and control ports
 _SEALED_LIST = re.compile(r"\bm(\d+)\.sealed\b")
+
+
+_NET_TOOLS = {"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "http", "https", "xh",
+              "httpie", "openssl", "ab", "hey", "wrk", "grpcurl", "websocat"}
+_NET_CODE = re.compile(r"urllib|requests|http\.client|httpx|aiohttp|socket|fetch\(|axios|net\.connect|"
+                       r"XMLHttpRequest|WebSocket", re.I)
+# Docker bridge networks (172.16.0.0/12): the Builder runs no containers, so it never needs them
+_BRIDGE_IP = re.compile(r"(?<![\d.])172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}(?![\d.])")
+# a host or port computed at run time: `:$((18079+1))`, `:${P}0`, `:$PORT`
+_COMPUTED_ADDR = re.compile(r"(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1)\s*[:,]\s*['\"]?\$|"
+                            r"\$\(\(")
+
+
+def served_contact(text: str, serve_ports: set[str]) -> str | None:
+    """Why a Builder command looks like contact with the served product, or None. Only network
+    commands count (curl, nc, inline code that opens a socket), so a port number in a note or a
+    grep is not contact."""
+    for words, _ in shell_segments(text, ""):
+        name = posixpath.basename(words[0])
+        body = " ".join(words[1:])
+        is_net = name in _NET_TOOLS or (name.rstrip("0123456789.") in _INTERPRETERS
+                                        and _NET_CODE.search(body))
+        if not is_net:
+            continue
+        for p in sorted(serve_ports):
+            if re.search(rf"(?<![\d.]){p}(?!\d)", body):
+                return f"port {p}"
+        if _BRIDGE_IP.search(body):
+            return "container address " + _BRIDGE_IP.search(body).group(0)
+        if _COMPUTED_ADDR.search(body):
+            return "computed address"
+    return None
 
 
 def _served_ports(text: str) -> set[str]:
@@ -621,10 +689,10 @@ def audit(t: tx.Transcript, seats: Seats, fingerprints: set[bytes], salt: bytes,
         if e.kind == "tool":
             if role == "foreman":
                 serve_ports |= _served_ports(e.input)
-            if role == "builder":
-                hit = next((p for p in sorted(serve_ports) if re.search(rf"(?<!\d){p}(?!\d)", e.input)), None)
-                if hit:
-                    violations.append(f"rule2 event={e.index} builder contacted the served product (port {hit})")
+            if role == "builder" and not _EDIT_TOOLS.fullmatch((e.tool or "").strip()):
+                why = served_contact(e.input, serve_ports)
+                if why:
+                    violations.append(f"rule2 event={e.index} builder contacted the served product ({why})")
             if role == "examiner":
                 for m in _SEALED_LIST.findall(e.input):
                     if m not in sealed_open and re.search(r"\bprobe_runner\b", e.input):

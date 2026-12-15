@@ -695,3 +695,46 @@ def test_running_sealed_probes_before_the_open_is_flagged():
     assert any("sealed probes before opening" in v for v in run_audit(clean_events() + [early])["violations"])
     after = clean_events() + [msg("Examiner", "@Foreman [SEALED-OPEN] milestone=1 sha256=" + "a" * 64), early]
     assert not [v for v in run_audit(after)["violations"] if "before opening" in v]
+
+
+# ---- third independent review (B-1, B-2, B-9) --------------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "ln -s /factory f && cat f/ws-examiner/probes/P-1-001.md",          # a link to the root
+    "ln -s ../ws-examiner e",                                            # a link into a workspace
+    "python3 -c \"import os;os.chdir('..');print(open('ws-examiner/probes/x').read())\"",
+    "(cd /tmp); cat ../ws-examiner/x",                                   # subshell cd does not stick
+    "cd /tmp & cat ../ws-examiner/x",                                    # backgrounded cd does not stick
+    "cat $(echo ../ws-exam)iner/x || ls /factory/ws-examiner",
+])
+def test_third_review_reach_forms_are_flagged(cmd):
+    assert rule2([tool("Builder", cmd)]), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd ~ && cd factory && ls -R",          # a relative cd from an unknown cwd is not /factory
+    "ln -s src/lib.js lib.js",              # links inside the Builder's own workspace
+    "(cd stage-1 && npm test)",
+])
+def test_third_review_ordinary_shell_work_stays_clean(cmd):
+    assert not rule2([tool("Builder", cmd)]), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -s localhost:$((18079+1))/x",
+    "P=1808; curl -s localhost:${P}0/x",
+    "curl -s http://172.18.0.2:8000/",
+    "wget -qO- 172.17.0.3",
+])
+def test_computed_and_container_addresses_count_as_contact(cmd):
+    assert any("contacted the served product" in v for v in rule2([tool("Builder", cmd)])), cmd
+
+
+@pytest.mark.parametrize("event", [
+    tool("Builder", "grep -rn 18080 stage-1/README.md"),             # a port in a search is not contact
+    tool("Builder", "echo 'serve on 18080' >> notes.txt"),
+    {"kind": "tool", "sender": "Builder", "tool": "write",
+     "input": "const PORT = process.env.PORT || 18080;", "output": ""},
+])
+def test_a_port_number_without_a_network_command_is_not_contact(event):
+    assert not [v for v in rule2([event]) if "served product" in v]

@@ -46,7 +46,12 @@ def walls(*dirs: str) -> list[Rule]:
     rules: list[Rule] = []
     for d in dirs:
         rules += [(t, f"/factory/{d}/*", "deny") for t in PATH_TOOLS]
-        rules += [("bash", f"*/factory/{d}*", "deny"), ("bash", f"*../{d}*", "deny")]
+        if d.startswith("ws-"):
+            # a workspace name anywhere in a command: covers links, chdir in inline code and
+            # relative forms the path patterns miss. Workspace names appear in no ordinary command.
+            rules += [("bash", f"*{d}*", "deny")]
+        else:
+            rules += [("bash", f"*/factory/{d}*", "deny"), ("bash", f"*../{d}*", "deny")]
     return rules
 
 
@@ -68,7 +73,12 @@ RULES: dict[str, list[Rule]] = {
     "builder": base() + walls("ws-examiner", "ws-foreman", "artifacts", "kit") + RUNTIMES + SECRETS
     + tools_frozen("ws-builder/.cleanroom")
     # the served product's ports: what reaches them is probe traffic, never the Builder's to read
-    + [("bash", f"*{port}*", "deny") for port in ("18080", "18081")],
+    + [("bash", f"*{port}*", "deny") for port in ("18080", "18081")]
+    # Docker bridge addresses (172.16.0.0/12): the Builder runs no containers, so a command naming
+    # one can only be reaching the served product around its ports
+    + [("bash", f"*172.{n}?.*", "deny") for n in (1, 2, 3)]
+    # links: a link to the root or a sibling workspace turns every path rule into a no-op
+    + [("bash", "ln *", "deny"), ("bash", "* ln *", "deny")],
     "examiner": base() + [
         ("external_directory", "/factory/artifacts/fp/*", "allow"),
         ("read", "/factory/artifacts/fp/*", "deny"),  # the Examiner writes fingerprints, never reads them back

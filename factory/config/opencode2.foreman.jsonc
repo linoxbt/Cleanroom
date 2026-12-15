@@ -119,12 +119,7 @@
     },
     {
       "action": "shell",
-      "resource": "*/factory/ws-examiner*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*../ws-examiner*",
+      "resource": "*ws-examiner*",
       "effect": "deny"
     },
     {

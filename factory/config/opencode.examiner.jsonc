@@ -47,10 +47,8 @@
     },
     "bash": {
       "*": "allow",
-      "*/factory/ws-builder*": "deny",
-      "*../ws-builder*": "deny",
-      "*/factory/ws-foreman*": "deny",
-      "*../ws-foreman*": "deny",
+      "*ws-builder*": "deny",
+      "*ws-foreman*": "deny",
       "*/factory/artifacts/checks*": "deny",
       "*../artifacts/checks*": "deny",
       "docker *": "deny",

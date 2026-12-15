@@ -74,12 +74,7 @@
     },
     {
       "action": "shell",
-      "resource": "*/factory/ws-builder*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*../ws-builder*",
+      "resource": "*ws-builder*",
       "effect": "deny"
     },
     {
@@ -94,12 +89,7 @@
     },
     {
       "action": "shell",
-      "resource": "*/factory/ws-foreman*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*../ws-foreman*",
+      "resource": "*ws-foreman*",
       "effect": "deny"
     },
     {

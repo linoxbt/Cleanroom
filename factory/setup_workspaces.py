@@ -37,7 +37,6 @@ import json
 import os
 import re
 import secrets
-import shlex
 import shutil
 import stat
 import subprocess
@@ -52,31 +51,57 @@ EXAMINER_TOOLS = ["cleanroom_common.py", "fingerprint.py", "envelope.py", "probe
 KIT_SKIP = {".git", ".venv", "venv", "runs", "__pycache__", "node_modules"}
 BUILDER_TOOLS = ["selftest.py", "cleanroom_common.py"]
 
-FX = """#!/usr/bin/env bash
+FX = """#!/bin/bash
 # fx <script> [args...]: run a factory script with this workspace's keys loaded.
-# Keys never appear on the command line or in the room.
+# Keys never appear on the command line or in the room. The script runs in a clean
+# environment (env -i plus an allow-list) under the interpreter fixed at setup, so nothing the
+# caller sets (PATH, PYTHONPATH, LD_PRELOAD, BASH_ENV ...) reaches a process that holds a key.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="${1:-}"
 [[ -n $script ]] || { echo "USAGE fx <script> [args...]"; exit 3; }
 shift
 [[ $script =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "USAGE bad script name"; exit 3; }
-# Only the scripts that use a key get the keys; every other script (serving, checks, freezes)
-# runs without them, so nothing those scripts start can inherit or read them from this process.
-case $script in
-  warden.py|fingerprint.py|barrier_audit.py)
-    if [[ -f "$HERE/.keys/cleanroom.env" ]]; then set -a; . "$HERE/.keys/cleanroom.env"; set +a; fi ;;
-  *) unset FP_SALT WARDEN_KEY ;;
-esac
-if [[ -f "$HERE/.cleanroom/env" ]]; then set -a; . "$HERE/.cleanroom/env"; set +a; fi
 path="$HERE/factory/$script"
 [[ -f $path ]] || { echo "USAGE no such factory script: $script"; exit 3; }
+run_env=("PATH=@PATH@")
+for name in HOME USER LOGNAME LANG LC_ALL LC_CTYPE TERM TMPDIR TZ XDG_RUNTIME_DIR \
+            DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT PLAYWRIGHT_BROWSERS_PATH; do
+  [[ -n ${!name:-} ]] && run_env+=("$name=${!name}")
+done
+# the caller's CLEANROOM_* settings (probe URL, reset address), then this workspace's setup file
+while IFS= read -r name; do
+  [[ $name =~ ^CLEANROOM_[A-Z0-9_]+$ ]] && run_env+=("$name=${!name}")
+done < <(compgen -e)
+load() {  # name=value lines; only the names the pattern allows, values taken literally
+  local file="$1" pattern="$2" line
+  [[ -f $file ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^($pattern)=(.*)$ ]] || continue
+    run_env+=("${BASH_REMATCH[1]}=${BASH_REMATCH[2]}")
+  done < "$file"
+}
+load "$HERE/.cleanroom/env" "CLEANROOM_[A-Z0-9_]+"
+# Only the scripts that use a key get the keys, and they are loaded last, so no setting
+# above can replace them. Every other script runs without them.
 case $script in
-  *.py) exec python3 "$path" "$@" ;;
-  *.sh) exec bash "$path" "$@" ;;
+  warden.py|fingerprint.py|barrier_audit.py) load "$HERE/.keys/cleanroom.env" "FP_SALT|WARDEN_KEY" ;;
+esac
+case $script in
+  *.py) exec /usr/bin/env -i "${run_env[@]}" "@PYTHON@" -E -s "$path" "$@" ;;
+  *.sh) exec /usr/bin/env -i "${run_env[@]}" /bin/bash "$path" "$@" ;;
   *) echo "USAGE unsupported script type: $script"; exit 3 ;;
 esac
 """
+
+
+def fx_text() -> str:
+    """bin/fx with this setup's interpreter and search path fixed in it."""
+    path = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
+    for value in (sys.executable, path):
+        if not value or any(c in value for c in "\n\"$`\\"):
+            raise cc.CliError(f"cannot fix {value!r} into bin/fx")
+    return FX.replace("@PYTHON@", sys.executable).replace("@PATH@", path)
 
 
 # Command cards: one per seat, written to the workspace as COMMANDS.md. Generic: no task words.
@@ -302,7 +327,7 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
     wf.chmod(0o700)
     copy_tools(HERE, wf / "factory", None)
     make_writable(wf / "bin")
-    write(wf / "bin" / "fx", FX, 0o555)
+    write(wf / "bin" / "fx", fx_text(), 0o555)
     write_keys(wf / ".keys" / "cleanroom.env", keys)
     for d in ("logs", "job", "rulings"):
         (wf / d).mkdir(exist_ok=True)
@@ -313,8 +338,11 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
              "Examiner": {"role": "examiner", "workdir": str(we)},
              human: "human"}
     write(wf / "seats.json", json.dumps(seats, indent=2) + "\n")
+    make_writable(wf / ".cleanroom")
     install_config(wf, "foreman", root, harness, opts)
     write(wf / "COMMANDS.md", CARDS["foreman"].format(root=root))
+    if (wf / ".cleanroom").exists():
+        seal_readonly(wf / ".cleanroom")
 
     # builder: fresh clone of the submission repo
     if not (wb / ".git").exists():
@@ -346,8 +374,9 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
         keep.touch()
     copy_tools(HERE, we / "factory", EXAMINER_TOOLS)
     make_writable(we / "bin")
-    write(we / "bin" / "fx", FX, 0o555)
+    write(we / "bin" / "fx", fx_text(), 0o555)
     write_keys(we / ".keys" / "cleanroom.env", {"FP_SALT": keys["FP_SALT"]})
+    make_writable(we / ".cleanroom")
     cfg = install_config(we, "examiner", root, harness, opts)
     write(we / "COMMANDS.md", CARDS["examiner"].format(root=root))
     if opts.get("kit"):
@@ -358,8 +387,13 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
         env = {"CLEANROOM_KIT": str(kit), "CLEANROOM_KIT_PYTHON": str(opts.get("kit_python") or "python3"),
                "CLEANROOM_RESULT_REPO": str(wb), "CLEANROOM_TRACK": opts.get("track") or "",
                "CLEANROOM_CHECKS_DIR": str(root / "artifacts" / "checks")}
-        write(we / ".cleanroom" / "env", "".join(f"{k}={shlex.quote(v)}\n" for k, v in env.items()))
+        if any("\n" in v or "\r" in v for v in env.values()):
+            raise cc.CliError("kit settings must be single-line")
+        make_writable(we / ".cleanroom")
+        write(we / ".cleanroom" / "env", "".join(f"{k}={v}\n" for k, v in env.items()))
         notes.append(f"kit: copied to {kit}")
+    if (we / ".cleanroom").exists():
+        seal_readonly(we / ".cleanroom")  # mandate copy and kit settings: read by fx, never edited
     exclude_locally(we, [".keys/", ".cleanroom/", ".claude/", cfg])
 
     fp.mkdir(parents=True, exist_ok=True)

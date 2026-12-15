@@ -59,12 +59,7 @@
     },
     {
       "action": "shell",
-      "resource": "*/factory/ws-examiner*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*../ws-examiner*",
+      "resource": "*ws-examiner*",
       "effect": "deny"
     },
     {
@@ -79,12 +74,7 @@
     },
     {
       "action": "shell",
-      "resource": "*/factory/ws-foreman*",
-      "effect": "deny"
-    },
-    {
-      "action": "shell",
-      "resource": "*../ws-foreman*",
+      "resource": "*ws-foreman*",
       "effect": "deny"
     },
     {
@@ -225,6 +215,31 @@
     {
       "action": "shell",
       "resource": "*18081*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.1?.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.2?.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.3?.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "ln *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "* ln *",
       "effect": "deny"
     }
   ]
