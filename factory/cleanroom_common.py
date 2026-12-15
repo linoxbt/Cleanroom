@@ -149,6 +149,16 @@ def _no_duplicate_keys(pairs: list) -> dict:
     return out
 
 
+SECRET_ENV_VARS = ("FP_SALT", "WARDEN_KEY")
+
+
+def scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """os.environ without the factory keys: for any child process that runs product code."""
+    env = {k: v for k, v in os.environ.items() if k not in SECRET_ENV_VARS}
+    env.update(extra or {})
+    return env
+
+
 def loads_strict(raw: str):
     """json.loads that refuses duplicate keys (a reader may see the first, a verifier the last)."""
     return json.loads(raw, object_pairs_hook=_no_duplicate_keys)

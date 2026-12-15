@@ -201,6 +201,26 @@
       "action": "shell",
       "resource": "*/proc/*/environ*",
       "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/ws-examiner/factory/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/ws-examiner/bin/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "chmod *ws-examiner/factory*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "chmod *ws-examiner/bin*",
+      "effect": "deny"
     }
   ]
 }

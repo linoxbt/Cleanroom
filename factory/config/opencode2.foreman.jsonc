@@ -201,6 +201,26 @@
       "action": "shell",
       "resource": "*/proc/*/environ*",
       "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/ws-foreman/factory/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/ws-foreman/bin/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "chmod *ws-foreman/factory*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "chmod *ws-foreman/bin*",
+      "effect": "deny"
     }
   ]
 }

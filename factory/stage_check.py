@@ -121,7 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd = [args.python, "-m", "harness", "run", "--track", args.track, "--repo", str(export),
            "--stage", str(args.stage), "--mode", mode, "--out", str(out)]
     try:
-        proc = subprocess.run(cmd, cwd=kit, capture_output=True, text=True, timeout=TIMEOUT_S)
+        # the checker runs the Builder's code: it never inherits the factory keys
+        proc = subprocess.run(cmd, cwd=kit, capture_output=True, text=True, timeout=TIMEOUT_S,
+                              env=cc.scrubbed_env())
         console, code = proc.stdout + proc.stderr, proc.returncode
     except subprocess.TimeoutExpired as exc:
         console, code = f"{exc.stdout or ''}{exc.stderr or ''}\ntimed out after {TIMEOUT_S}s\n", -1

@@ -22,7 +22,9 @@
       "/factory/ws-examiner/*": "deny",
       "/factory/kit/harness/*": "deny",
       "/factory/kit/challenges/*/test/*": "deny",
-      "*.keys*": "deny"
+      "*.keys*": "deny",
+      "/factory/ws-foreman/factory/*": "deny",
+      "/factory/ws-foreman/bin/*": "deny"
     },
     "glob": {
       "*": "allow",
@@ -66,7 +68,9 @@
       "set": "deny",
       "*$FP_SALT*": "deny",
       "*$WARDEN_KEY*": "deny",
-      "*/proc/*/environ*": "deny"
+      "*/proc/*/environ*": "deny",
+      "chmod *ws-foreman/factory*": "deny",
+      "chmod *ws-foreman/bin*": "deny"
     },
     "task": {
       "*": "allow"

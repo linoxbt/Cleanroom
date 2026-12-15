@@ -71,6 +71,9 @@ CASES = {
         ("shell", "docker", "deny"),
         ("shell", "printenv", "deny"),
         ("webfetch", "https://example.invalid/", "deny"),
+        ("edit", "/factory/ws-builder/.cleanroom/selftest.py", "deny"),   # M5: tools are run, not edited
+        ("shell", "chmod u+w /factory/ws-builder/.cleanroom/selftest.py", "deny"),
+        ("shell", "chmod +x stage-1/run.sh", "allow"),
     ],
     "examiner": [
         ("edit", "probes/m1/p-1.py", "allow"),
@@ -86,6 +89,8 @@ CASES = {
         ("shell", "cat /factory/ws-builder/stage-1/app.py", "deny"),
         ("shell", "podman ps", "deny"),
         ("webfetch", "http://h:8000/", "deny"),
+        ("edit", "/factory/ws-examiner/factory/envelope.py", "deny"),
+        ("edit", "/factory/ws-examiner/bin/fx", "deny"),
     ],
     "foreman": [
         ("external_directory", "/factory/ws-builder/*", "allow"),
@@ -105,6 +110,10 @@ CASES = {
         ("shell", "printenv WARDEN_KEY", "deny"),
         ("shell", "echo $WARDEN_KEY", "deny"),
         ("read", ".keys/cleanroom.env", "deny"),
+        ("edit", "/factory/ws-foreman/factory/warden.py", "deny"),      # M5: the warden is not the Foreman's
+        ("edit", "/factory/ws-foreman/bin/fx", "deny"),
+        ("shell", "chmod u+w /factory/ws-foreman/factory/warden.py", "deny"),
+        ("edit", "/factory/ws-foreman/rulings/RULINGS.md", "allow"),
     ],
 }
 
@@ -497,3 +506,25 @@ def test_setup_with_the_event_kit(run, tmp_path, product_repo):
     # fx loads the non-secret config: the stage-check script sees it without flags
     p = subprocess.run([str(we / "bin" / "fx"), "stage_check.py", "--stage", "1"], capture_output=True, text=True)
     assert "not configured" not in p.stdout
+
+
+
+def test_seat_tools_are_read_only_and_keys_private(run, tmp_path, product_repo):
+    # M5 / L3: tools a seat runs are installed read-only; keys are 0600 under 0700 from the start
+    root = tmp_path / "factory-root"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wf, wb, we = root / "ws-foreman", root / "ws-builder", root / "ws-examiner"
+    for tools in (wf / "factory", we / "factory", wb / ".cleanroom"):
+        assert stat.S_IMODE(tools.stat().st_mode) == 0o555, tools
+        for f in tools.rglob("*.py"):
+            assert stat.S_IMODE(f.stat().st_mode) == 0o444, f
+    assert stat.S_IMODE((wf / "bin" / "fx").stat().st_mode) == 0o555
+    for ws in (wf, wb, we):
+        assert stat.S_IMODE(ws.stat().st_mode) == 0o700, ws
+    for keys in (wf / ".keys", we / ".keys"):
+        assert stat.S_IMODE(keys.stat().st_mode) == 0o700
+        assert stat.S_IMODE((keys / "cleanroom.env").stat().st_mode) == 0o600
+    # a re-run replaces the read-only tools, and --fresh removes them
+    assert setup_run(run, root, product_repo).returncode == 0
+    r = setup_run(run, root, product_repo, "--fresh")
+    assert r.returncode == 0, r.stdout + r.stderr

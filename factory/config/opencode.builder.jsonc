@@ -21,7 +21,8 @@
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/*": "deny",
       "/factory/kit/*": "deny",
-      "*.keys*": "deny"
+      "*.keys*": "deny",
+      "/factory/ws-builder/.cleanroom/*": "deny"
     },
     "glob": {
       "*": "allow",
@@ -70,7 +71,8 @@
       "set": "deny",
       "*$FP_SALT*": "deny",
       "*$WARDEN_KEY*": "deny",
-      "*/proc/*/environ*": "deny"
+      "*/proc/*/environ*": "deny",
+      "chmod *ws-builder/.cleanroom*": "deny"
     },
     "task": {
       "*": "allow"

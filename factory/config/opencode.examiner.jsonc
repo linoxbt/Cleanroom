@@ -20,7 +20,9 @@
       "/factory/ws-builder/*": "deny",
       "/factory/ws-foreman/*": "deny",
       "/factory/artifacts/checks/*": "deny",
-      "*.keys*": "deny"
+      "*.keys*": "deny",
+      "/factory/ws-examiner/factory/*": "deny",
+      "/factory/ws-examiner/bin/*": "deny"
     },
     "glob": {
       "*": "allow",
@@ -64,7 +66,9 @@
       "set": "deny",
       "*$FP_SALT*": "deny",
       "*$WARDEN_KEY*": "deny",
-      "*/proc/*/environ*": "deny"
+      "*/proc/*/environ*": "deny",
+      "chmod *ws-examiner/factory*": "deny",
+      "chmod *ws-examiner/bin*": "deny"
     },
     "task": {
       "*": "allow"

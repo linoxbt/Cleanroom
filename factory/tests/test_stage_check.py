@@ -17,6 +17,8 @@ out = pathlib.Path(a[a.index("--out") + 1]); stage = a[a.index("--stage") + 1]
 mode = a[a.index("--mode") + 1]
 out.mkdir(parents=True)
 (out / "stage-1.log").write_text({leak!r})
+import os
+(out / "env.txt").write_text(",".join(k for k in ("FP_SALT", "WARDEN_KEY") if k in os.environ))
 print({leak!r}); print("mode", mode, file=sys.stderr)
 if pathlib.Path(a[a.index("--repo") + 1], "BROKEN").exists():
     sys.exit(1)
@@ -109,3 +111,12 @@ def test_overshoot_is_reported():
                                    "overshoot": 2, "highest_contiguous": 2, "checks": {}}, 1, "host", "x")
     assert not claimed and any("overshoot" in line for line in lines)
     assert json.dumps(lines)  # plain strings only
+
+
+def test_the_checker_never_sees_the_factory_keys(run, tmp_path):
+    # L4: the checker runs the Builder's code; bin/fx exports FP_SALT into the Examiner's shell
+    env = dict(make_env(tmp_path), FP_SALT="s" * 40, WARDEN_KEY="k" * 40)
+    r = run("stage_check.py", "--stage", "1", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    run_dir = next(p for p in (tmp_path / "checks").iterdir() if not p.name.endswith(".repo"))
+    assert (run_dir / "env.txt").read_text() == ""

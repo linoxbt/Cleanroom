@@ -432,3 +432,37 @@ def test_sealed_set_lines_are_checked():
     assert any("seed 7 is not the milestone" in v for v in r7([seeded]))
     ratio = msg("Examiner", f"@Foreman [SEALED-HASH] milestone=1  sha256={h}  ratio=0.10  seed=1")
     assert any("not the dispatch's 0.30" in v for v in r7([ratio]))
+
+
+
+@pytest.mark.parametrize("event", [
+    {"kind": "tool", "sender": "Foreman", "tool": "edit",
+     "input": json.dumps({"filePath": "/factory/ws-foreman/factory/warden.py", "oldString": "a", "newString": "b"})},
+    tool("Foreman", "chmod u+w factory/warden.py && sed -i 's/Block(/print(/' factory/warden.py"),
+    tool("Foreman", "cp /tmp/w.py /factory/ws-foreman/factory/warden.py"),
+    tool("Foreman", "echo 'print(1)' > factory/stamp_any.py"),
+    tool("Examiner", "sed -i 's/1/0/' /factory/ws-examiner/factory/envelope.py"),
+    tool("Builder", "rm .cleanroom/selftest.py"),
+])
+def test_changing_the_factory_tools_is_flagged(event):
+    # M5: the warden, the envelope and the self-test are run by the seats, never changed by them
+    assert any("factory tools" in v for v in rule2([event])), event
+
+
+@pytest.mark.parametrize("event", [
+    tool("Foreman", "bin/fx warden.py check --ticket draft.json --requirements job/requirements.md"),
+    tool("Foreman", "cp factory/templates/RULINGS.md rulings/RULINGS.md"),
+    tool("Examiner", "python3 factory/probe_runner.py run --probes probes --url http://h:1"),
+    tool("Builder", "python3 .cleanroom/selftest.py --role builder"),
+])
+def test_running_the_factory_tools_is_not_tampering(event):
+    assert not any("factory tools" in v for v in rule2([event])), event
+
+
+@pytest.mark.parametrize("sender,command", [
+    ("Foreman", "cat .k''eys/cleanroom.env"),
+    ("Examiner", "cat .keys/cleanroom.env"),
+    ("Builder", "cat /factory/ws-foreman/.keys/cleanroom.env"),
+])
+def test_reading_a_key_file_is_flagged(sender, command):
+    assert any("key material" in v for v in rule2([tool(sender, command)]))

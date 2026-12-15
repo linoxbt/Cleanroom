@@ -206,6 +206,16 @@
       "action": "shell",
       "resource": "*/proc/*/environ*",
       "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "/factory/ws-builder/.cleanroom/*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "chmod *ws-builder/.cleanroom*",
+      "effect": "deny"
     }
   ]
 }
