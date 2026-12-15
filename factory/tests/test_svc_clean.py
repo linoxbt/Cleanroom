@@ -94,6 +94,9 @@ def test_served_product_has_no_outbound_route(served):
     nets = subprocess.run(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", name[0]],
                           capture_output=True, text=True).stdout
     assert list(json.loads(nets)) == ["cleanroom-serve"]
+    # review 4: the subnet is pinned inside 172.16.0.0/12, which the Builder's rules deny
+    ip = json.loads(nets)["cleanroom-serve"]["IPAddress"]
+    assert ip.startswith("172.31.250."), ip
     probe = ("import socket\ns = socket.socket(); s.settimeout(3)\n"
              "try:\n    s.connect(('1.1.1.1', 443)); print('OPEN')\nexcept OSError:\n    print('BLOCKED')")
     out = subprocess.run(["docker", "exec", name[0], "python", "-c", probe], capture_output=True, text=True)

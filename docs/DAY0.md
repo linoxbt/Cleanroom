@@ -49,7 +49,7 @@ Everything below runs on the build machine. Commands assume this factory repo is
   (`docker network inspect cleanroom-serve -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`) must not
   reach a server you start on the host. If the host is reachable, stop new connections from that
   network to the host as root:
-  `iptables -I INPUT -s <cleanroom-serve subnet> -m conntrack --ctstate NEW -j DROP`
+  `iptables -I INPUT -s 172.31.250.0/24 -m conntrack --ctstate NEW -j DROP` (svc.py pins that subnet; an older `cleanroom-serve` network on another subnet is refused, so remove it once with `docker network rm cleanroom-serve`)
   (the probes still arrive through the published ports, and the product's replies are not new
   connections), then re-run the serve test in `factory/tests/test_svc_clean.py`. If the name
   resolves, note it: reading anything sent that way needs a DNS server on the internet that the

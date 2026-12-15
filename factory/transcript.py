@@ -244,6 +244,11 @@ def _walk(node: Any, out: list, counters: dict, parent_sender: str = "") -> None
             _walk(v, out, counters, parent_sender)
 
 
+def _call_sender(entry) -> str:
+    _kind, node, _ts, inherited = entry
+    return _name_of(_first(node, SENDER_KEYS)[1]) or inherited
+
+
 def _from_heuristic(data: Any) -> Transcript:
     found: list = []
     counters = {"unrecognised": 0}
@@ -262,10 +267,18 @@ def _from_heuristic(data: Any) -> Transcript:
     for kind, node, ts, inherited in found:
         if kind == "tool_result":
             waiting = open_calls.get(node["tool_call_id"]) or []
-            if not waiting:
+            by = _name_of(_first(node, SENDER_KEYS)[1]) or inherited
+            if by:      # the result says whose it is: only that seat's calls
+                mine = [i for i in waiting if _call_sender(joined[i]) == by]
+            elif len({_call_sender(joined[i]) for i in waiting}) == 1:
+                mine = waiting
+            else:       # open calls of this id from several seats and no sender: do not guess
+                mine = []
+            if not mine:
                 unmatched += 1
                 continue
-            at = waiting.pop()
+            at = mine[-1]
+            waiting.remove(at)
             k, call, cts, cinh = joined[at]
             joined[at] = (k, {**call, "output": _stringify(_first(node, TEXT_KEYS)[1])}, cts, cinh)
             continue

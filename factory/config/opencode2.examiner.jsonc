@@ -218,6 +218,26 @@
       "effect": "deny"
     },
     {
+      "action": "shell",
+      "resource": "*SHELLOPTS*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*BASHOPTS*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*BASH_FUNC*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*export -f*",
+      "effect": "deny"
+    },
+    {
       "action": "edit",
       "resource": "/factory/ws-examiner/factory/*",
       "effect": "deny"

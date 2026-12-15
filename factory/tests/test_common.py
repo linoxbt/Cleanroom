@@ -161,3 +161,13 @@ def test_summary_folds_line_breaks_from_tool_output(capsys):
 def test_fold_drops_blank_letters(blank):
     # Review 3, M2 residual: Hangul fillers and the braille blank cannot split a word
     assert cc.fold(f"ac{blank}cepted") == "accepted"
+
+
+def test_mirror_refuses_a_linked_worktree_common_dir(tmp_path):
+    # Review 4, L3: settings in a common dir are read by git but not by the check, so refuse it
+    repo = tmp_path / "r"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".git" / "commondir").write_text("../../elsewhere\n")
+    with pytest.raises(cc.CliError):
+        with cc.repo_mirror(repo):
+            pass

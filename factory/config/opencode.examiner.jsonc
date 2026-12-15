@@ -70,6 +70,10 @@
       "*LD_AUDIT*": "deny",
       "*DYLD_*": "deny",
       "*BASH_ENV*": "deny",
+      "*SHELLOPTS*": "deny",
+      "*BASHOPTS*": "deny",
+      "*BASH_FUNC*": "deny",
+      "*export -f*": "deny",
       "chmod *ws-examiner/factory*": "deny",
       "chmod *ws-examiner/bin*": "deny"
     },

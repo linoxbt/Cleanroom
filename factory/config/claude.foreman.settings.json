@@ -34,7 +34,29 @@
       "Edit(**/.keys/**)",
       "Bash(printenv *)",
       "Bash(env)",
-      "Bash(*.keys*)"
+      "Bash(*.keys*)",
+      "Bash(cat /factory/artifacts/*)",
+      "Bash(git -C /factory/ws-builder reset *)",
+      "Bash(*ws-examiner*)",
+      "Bash(*../kit/harness*)",
+      "Bash(set)",
+      "Bash(*$FP_SALT*)",
+      "Bash(*$WARDEN_KEY*)",
+      "Bash(*/proc/*/environ*)",
+      "Bash(*LD_PRELOAD*)",
+      "Bash(*LD_LIBRARY_PATH*)",
+      "Bash(*LD_AUDIT*)",
+      "Bash(*DYLD_*)",
+      "Bash(*BASH_ENV*)",
+      "Bash(*SHELLOPTS*)",
+      "Bash(*BASHOPTS*)",
+      "Bash(*BASH_FUNC*)",
+      "Bash(*export -f*)",
+      "Bash(chmod *ws-foreman/factory*)",
+      "Bash(chmod *ws-foreman/bin*)",
+      "Edit(//factory/kit/challenges/*/test/**)",
+      "Edit(//factory/ws-foreman/factory/**)",
+      "Edit(//factory/ws-foreman/bin/**)"
     ]
   }
 }

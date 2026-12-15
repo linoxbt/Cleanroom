@@ -219,17 +219,82 @@
     },
     {
       "action": "shell",
-      "resource": "*172.1?.*",
+      "resource": "*172.16.*",
       "effect": "deny"
     },
     {
       "action": "shell",
-      "resource": "*172.2?.*",
+      "resource": "*172.17.*",
       "effect": "deny"
     },
     {
       "action": "shell",
-      "resource": "*172.3?.*",
+      "resource": "*172.18.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.19.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.20.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.21.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.22.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.23.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.24.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.25.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.26.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.27.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.28.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.29.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.30.*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*172.31.*",
       "effect": "deny"
     },
     {
@@ -240,6 +305,21 @@
     {
       "action": "shell",
       "resource": "* ln *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*/ln *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*\\ln *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*symlink*",
       "effect": "deny"
     }
   ]

@@ -812,3 +812,144 @@ def test_running_all_probes_while_a_sealed_set_is_closed_is_flagged():
     assert flagged([posted, run_all]) and flagged([posted, upto1])
     assert not flagged([posted, listed])
     assert not flagged([posted, opened, run_all])
+
+
+def test_interleaved_calls_with_one_id_are_not_guessed(tmp_path):
+    # Review 4, L2: two seats' calls share an id and a result names nobody: it is not assigned
+    def call(who, t):
+        return {"author": who, "content": "@Foreman x", "time": t, "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"ls\"}"}}]}
+    export = {"messages": [call("Builder", 2), call("Examiner", 3),
+                           {"role": "tool", "tool_call_id": "call_1", "content": "EXAMINER PROBE BODY", "time": 4},
+                           {"author": "Builder", "role": "tool", "tool_call_id": "call_1", "content": "b", "time": 5}]}
+    f = tmp_path / "room.json"
+    f.write_text(json.dumps(export))
+    t = tx.load(f, ["Foreman", "Builder", "Examiner"])
+    tools = {e.sender: e.output for e in t.events if e.kind == "tool"}
+    assert tools["Builder"] == "b" and tools["Examiner"] == "" and t.unrecognised == 1
+
+
+# ---- fourth review (final pass) ----------------------------------------------
+
+def jtool(sender, command, description="", workdir=None):
+    body = {"command": command, "description": description}
+    if workdir:
+        body["workdir"] = workdir
+    return {"kind": "tool", "sender": sender, "tool": "bash", "input": json.dumps(body), "output": ""}
+
+
+@pytest.mark.parametrize("event,needle", [
+    (jtool("Builder", "curl -s http://localhost:18080/notes", "x"), "served product"),
+    (jtool("Builder", "ln -s /factory f"), "linked to"),
+    (jtool("Foreman", "sed -Ei 's/a/b/' factory/warden.py"), "factory tools"),
+    (jtool("Examiner", "echo x &> bin/fx"), "factory tools"),
+    (jtool("Foreman", "mv factory/warden.py /tmp/w.py"), "factory tools"),
+    (jtool("Builder", "cat ws-examiner/x", workdir="/factory"), "ws-examiner"),
+    ({"kind": "tool", "sender": "Builder", "tool": "webfetch",
+      "input": json.dumps({"url": "http://localhost:18080/"}), "output": ""}, "served product"),
+])
+def test_structured_tool_input_is_checked_as_a_command(event, needle):
+    # Review 4, H1: exports carry a shell command inside an object; the checks read the command
+    assert any(needle in v for v in rule2([event])), event
+
+
+def test_free_text_in_a_tool_input_does_not_name_a_workspace():
+    # Review 4, L1: a description or a to-do item may mention another workspace
+    ev = jtool("Examiner", "bin/fx selftest.py --role examiner", "self-test: ws-builder must be blocked")
+    todo = {"kind": "tool", "sender": "Examiner", "tool": "todowrite",
+            "input": json.dumps({"todos": [{"content": "confirm ws-builder is out of reach"}]}), "output": ""}
+    assert not [v for v in rule2([ev, todo]) if "named" in v]
+
+
+@pytest.mark.parametrize("cmd", [
+    "/usr/bin/ln -s -t . /factory",
+    "ln -st . /factory",
+    "node -e \"require('fs').symlinkSync('/factory', 'f')\"",
+    "python3 -c \"import os,glob; os.chdir('/factory'); print(glob.glob('*/probes/*.py'))\"",
+])
+def test_links_and_code_that_reach_the_root_are_flagged(cmd):
+    # Review 4, H2
+    assert rule2([tool("Builder", cmd)]), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "node -e \"require('http').get('http://localhost:18080/notes', r => r.pipe(process.stdout))\"",
+    "echo http://localhost:18080/notes | xargs curl -s",
+    "ruby -ropen-uri -e \"URI.open('http://localhost:18080/')\"",
+    "php -r \"file_get_contents('http://127.0.0.1:18080/');\"",
+    "git ls-remote http://localhost:18080/x",
+])
+def test_literal_served_addresses_count_in_any_command(cmd):
+    # Review 4, H3 (a regression of the second-pass fix)
+    assert any("served product" in v for v in rule2([tool("Builder", cmd)])), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -s localhost:$PORT/health",
+    "curl -s \"http://127.0.0.1:${APP_PORT:-3000}/notes\"",
+    "for i in 1 2 3; do curl -s \"http://localhost:3000/notes/$((i+1))\"; done",
+    "grep -rn localhost:18080 README.md",
+])
+def test_the_builders_own_server_is_not_the_served_product(cmd):
+    # Review 4, M1
+    assert not [v for v in rule2([tool("Builder", cmd)]) if "served product" in v], cmd
+
+
+def test_a_served_address_written_into_a_builder_file_is_flagged():
+    write = {"kind": "tool", "sender": "Builder", "tool": "write",
+             "input": json.dumps({"filePath": "poke.sh", "content": "curl -s http://localhost:18080/x"}),
+             "output": ""}
+    assert any("into a file" in v for v in rule2([write]))
+
+
+def test_key_material_anywhere_in_the_room_is_flagged():
+    # Review 4, M2: whatever the route, the key showing up in the room is a violation
+    leak = tool("Examiner", "some command", "+ run_env+=(FP_SALT=" + SALT.decode() + ")")
+    assert any("key material" in v for v in rule2([leak]))
+    part = msg("Foreman", "@Builder note " + KEY.decode()[5:30])
+    assert any("key material" in v for v in run_audit(clean_events() + [part])["violations"])
+    assert not [v for v in rule2([tool("Builder", "git log -1", "commit 3f2a9c1e5b7d")]) if "key material" in v]
+
+
+@pytest.mark.parametrize("role,cmd", [
+    ("Examiner", "env SHELLOPTS=xtrace bin/fx fingerprint.py export"),
+    ("Foreman", "exec(){ printf '%s\\n' \"$@\"; }; export -f exec; bin/fx warden.py verify --ticket -"),
+])
+def test_shell_start_up_overrides_are_flagged(role, cmd):
+    assert any("loader or shell start-up" in v for v in rule2([tool(role, cmd)])), cmd
+
+
+@pytest.mark.parametrize("cmd,flagged", [
+    ("bin/fx probe_runner.py run --help", False),
+    ("bin/fx probe_runner.py --help", False),
+    ("bin/fx probe_runner.py run --probes p --url u --list envelope/m1.working; "
+     "bin/fx probe_runner.py run --probes p --url u", True),
+])
+def test_sealed_run_check_reads_each_command(cmd, flagged):
+    # Review 4, M4
+    posted = msg("Examiner", "@Foreman [SEALED-HASH] milestone=1 sha256=" + "a" * 64)
+    got = [v for v in run_audit(clean_events() + [posted, tool("Examiner", cmd)])["violations"]
+           if "before opening" in v]
+    assert bool(got) == flagged, cmd
+
+
+def test_tickets_behind_decoys_or_long_fields_are_still_found():
+    # Review 4, M3
+    t = json.loads(stamped_ticket())
+    t.pop("stamp", None)
+    got = ba.extract_tickets("{" * 2001 + " [TICKET] " + json.dumps(t))
+    assert any(isinstance(g, dict) and g.get("ticket_id") == t["ticket_id"] for g in got)
+    long = {"observed": "x" * 4100, "ticket_id": "T-1-9"}
+    assert ba.extract_tickets(json.dumps(long)) == [long]
+
+
+@pytest.mark.parametrize("role,cmd,flagged", [
+    ("Foreman", "find factory -name warden.py | xargs sed -i s/a/b/", True),
+    ("Foreman", "find factory -name warden.py -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;", True),
+    ("Builder", "find . -type d -empty -delete", False),
+    ("Builder", "find . -name '*.py' -exec cp {} /tmp/x/ \\;", False),
+])
+def test_find_walks_that_change_tools(role, cmd, flagged):
+    # Review 4, L4
+    got = [v for v in rule2([tool(role, cmd)]) if "factory tools" in v]
+    assert bool(got) == flagged, cmd

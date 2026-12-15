@@ -38,7 +38,27 @@
       "Edit(**/.keys/**)",
       "Bash(printenv *)",
       "Bash(env)",
-      "Bash(*.keys*)"
+      "Bash(*.keys*)",
+      "Bash(*ws-builder*)",
+      "Bash(*ws-foreman*)",
+      "Bash(*../artifacts/checks*)",
+      "Bash(set)",
+      "Bash(*$FP_SALT*)",
+      "Bash(*$WARDEN_KEY*)",
+      "Bash(*/proc/*/environ*)",
+      "Bash(*LD_PRELOAD*)",
+      "Bash(*LD_LIBRARY_PATH*)",
+      "Bash(*LD_AUDIT*)",
+      "Bash(*DYLD_*)",
+      "Bash(*BASH_ENV*)",
+      "Bash(*SHELLOPTS*)",
+      "Bash(*BASHOPTS*)",
+      "Bash(*BASH_FUNC*)",
+      "Bash(*export -f*)",
+      "Bash(chmod *ws-examiner/factory*)",
+      "Bash(chmod *ws-examiner/bin*)",
+      "Edit(//factory/ws-examiner/factory/**)",
+      "Edit(//factory/ws-examiner/bin/**)"
     ]
   }
 }

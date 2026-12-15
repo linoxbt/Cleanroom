@@ -139,3 +139,35 @@ does it and then running the script) can still do it; the audit records the tool
 prove what a disguised one did. File modes do not stop a process running as the same user. The
 wall that closes this is the OS: run the Builder seat as its own user, or in its own sandbox, so
 the 0700 workspaces and key files are out of its reach. `docs/DAY0.md` §3 describes the option.
+
+## Review log, fourth pass (Dec 15)
+
+A fourth independent review checked the third-pass fixes and found 3 high, 6 medium and 7 low
+items. Each high and medium item, and each low item marked fixed, has a fix and a regression test
+(31 of the 33 new audit tests fail on the third-pass code; the other 2 confirm cases it already
+got right). The full suite passes with Docker (688 tests); `ruff`, the config check, the mandate
+lint (generic and task lists), the secrets scan and the seed export are clean. Replaying the
+Dec 12 rehearsal room gives the same findings as before.
+
+| # | Severity | Finding | Status | Fix | Tests |
+|---|---|---|---|---|---|
+| H1 | high | Real exports carry a shell command inside an object (`{"command": ..., "description": ...}`); the new shell-parsed checks read the object and found nothing, and the served-port check regressed | fixed | Every check reads a shell tool's command (run from its `workdir`), never the free-text description; a web tool's URL is judged too | `test_structured_tool_input_is_checked_as_a_command` (7), `test_free_text_in_a_tool_input_does_not_name_a_workspace` |
+| H2 | high | A root link by `/usr/bin/ln -s -t . /factory` or `ln -st`, or by `symlinkSync`/`os.chdir` in inline code, passed the rules and the audit | fixed | The audit reads `ln -t`; inline code that links, changes into, lists or globs the root or another workspace is flagged; the Builder's rules deny `*/ln *`, `*\ln *` and `*symlink*` | `test_links_and_code_that_reach_the_root_are_flagged` (4), config verdicts |
+| H3 | high | The network-only port check missed literal served addresses in `node -e`, `xargs curl`, `ruby`, `php`, `git ls-remote` | fixed | A served port in an address counts in any command except one made only of text commands; a bare port counts after a network tool; a Builder file write that holds the served address is flagged | `test_literal_served_addresses_count_in_any_command` (5), `test_a_served_address_written_into_a_builder_file_is_flagged` |
+| M1 | medium | The Builder testing its own server (`localhost:$PORT`, `${APP_PORT:-3000}`, `$((i+1))` in a path) was flagged | fixed | A computed port counts only when it works out to a served port (simple arithmetic, or a variable set in the same command) | `test_the_builders_own_server_is_not_the_served_product` (4) |
+| M2 | medium | `bash -x bin/fx`, `SHELLOPTS=xtrace` and an exported `exec` function printed the keys | fixed | `bin/fx` runs as `#!/bin/bash -p` (no imported functions, BASH_ENV or SHELLOPTS), refuses to run through a shell, switches tracing off, fixes PATH and IFS; the audit flags any 16 characters of a key anywhere in the room, and these overrides; Foreman and Examiner rules deny them | `test_fx_refuses_to_run_through_a_shell`, `test_key_material_anywhere_in_the_room_is_flagged`, `test_shell_start_up_overrides_are_flagged` (2), config verdicts |
+| M3 | medium | Ticket decoding could be used up by decoy braces before a tagged ticket; a ticket key far from its brace was missed | fixed | Tagged starts are always decoded; untagged candidates are the braces just before each ticket key; an exhausted budget counts as a broken ticket | `test_tickets_behind_decoys_or_long_fields_are_still_found` |
+| M4 | medium | `probe_runner.py run --help` counted as running sealed probes; a listed run excused an unlisted one in the same line | fixed | Each command is judged on its own; only a `run` with `--url` and no `--list` counts | `test_sealed_run_check_reads_each_command` (3) |
+| M5 | medium | Setup still copied through a link planted inside a tool folder | fixed | Every link inside a tool folder is removed before copying | `test_setup_does_not_follow_links_a_seat_planted` (extended) |
+| M6 | medium | The serve network's addresses were Docker's choice and could fall outside 172.16/12 | fixed | `svc.py` pins `172.31.250.0/24` and refuses an existing network on another subnet; the Day-0 firewall rule names it | `test_served_product_has_no_outbound_route` (asserts the subnet) |
+| L1 | low | A description or to-do item naming another workspace counted as reaching it | fixed | Only command lines are searched for workspace names | `test_free_text_in_a_tool_input_does_not_name_a_workspace` |
+| L2 | low | With interleaved calls of one id, a result with no sender went to the wrong seat | fixed | A result joins a call of its own sender; with several seats and no sender it is not guessed | `test_interleaved_calls_with_one_id_are_not_guessed` |
+| L3 | low | A linked worktree's `commondir` hid partial-clone settings; the clean-build clone was not hardened | fixed | `commondir` is refused; `clean_check.sh` clones with the same overrides and refusals | `test_mirror_refuses_a_linked_worktree_common_dir`, clean-check suite |
+| L4 | low | `find ... \| xargs sed -i` and `-exec sh -c 'sed -i ...'` escaped the tamper rule; `-empty -delete` and copies out of the tree were flagged | fixed | Piped and shell `-exec` changes count; empty-only walks and copies out do not | `test_find_walks_that_change_tools` (4) |
+| L5 | low | The Claude Code fallback configs lacked the new rules | fixed | They carry every shell deny and tool-folder edit deny of the OpenCode rules; bridge address blocks are spelled out without `?` | config check |
+| L6 | low | `env -i` dropped proxy, CA, Docker TLS, `NODE_PATH` and `CLEAN_CHECK_PROBE_IMAGE` settings | fixed | Added to the allow-list | `test_fx_runs_scripts_in_a_clean_fixed_environment` |
+| L7 | low | `* ln *` also denies harmless text such as a commit message containing " ln " | accepted | A denied command fails visibly and the seat rewords it | — |
+
+The limit stated after the third pass still applies: seats run as one OS user, so a deliberately
+disguised command can still reach what the rules and the audit look for by name. The Day-0 option
+to run the Builder as its own user closes it.

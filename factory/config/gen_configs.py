@@ -68,7 +68,8 @@ def tools_frozen(*dirs: str) -> list[Rule]:
 
 # variables that make bin/fx (a bash script that reads the keys) load code before its own
 LOADER: list[Rule] = [("bash", f"*{v}*", "deny")
-                      for v in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_", "BASH_ENV")]
+                      for v in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_", "BASH_ENV",
+                                "SHELLOPTS", "BASHOPTS", "BASH_FUNC", "export -f")]
 
 RUNTIMES: list[Rule] = [("bash", f"{t} *", "deny")
                         for t in ("docker", "podman", "nerdctl", "skopeo", "kubectl", "ssh", "scp")]
@@ -80,9 +81,9 @@ RULES: dict[str, list[Rule]] = {
     + [("bash", f"*{port}*", "deny") for port in ("18080", "18081")]
     # Docker bridge addresses (172.16.0.0/12): the Builder runs no containers, so a command naming
     # one can only be reaching the served product around its ports
-    + [("bash", f"*172.{n}?.*", "deny") for n in (1, 2, 3)]
+    + [("bash", f"*172.{n}.*", "deny") for n in range(16, 32)]
     # links: a link to the root or a sibling workspace turns every path rule into a no-op
-    + [("bash", "ln *", "deny"), ("bash", "* ln *", "deny")],
+    + [("bash", p, "deny") for p in ("ln *", "* ln *", "*/ln *", "*\\ln *", "*symlink*")],
     "examiner": base() + [
         ("external_directory", "/factory/artifacts/fp/*", "allow"),
         ("read", "/factory/artifacts/fp/*", "deny"),  # the Examiner writes fingerprints, never reads them back
@@ -150,11 +151,17 @@ def claude(role: str) -> dict:
                     "Bash(git -C /factory/ws-builder commit *)", "Bash(git -C /factory/ws-builder push *)",
                     "Bash(xxd *)", "Bash(od *)", "Bash(hexdump *)"], ["/factory/ws-builder"]),
     }[role]
+    deny = deny + ["WebFetch", "WebSearch", "Read(**/.keys/**)", "Edit(**/.keys/**)",
+                   "Bash(printenv *)", "Bash(env)", "Bash(*.keys*)"]
+    # every shell deny of the OpenCode rules (names, links, ports, loader variables ...) and every
+    # edit deny on the seat's own tools, so the fallback harness has the same walls
+    deny += [f"Bash({pat})" for tool, pat, eff in RULES[role] if tool == "bash" and eff == "deny"]
+    deny += [f"Edit(/{pat.rstrip('*')}**)" for tool, pat, eff in RULES[role]
+             if tool == "edit" and eff == "deny" and pat.startswith("/")]
     return {"permissions": {
         "defaultMode": "acceptEdits", "blockReadsOutsideWorkingDirectories": True,
         "additionalDirectories": dirs, "allow": ["Bash", "Read", "Edit", "Write", "Glob", "Grep"],
-        "deny": deny + ["WebFetch", "WebSearch", "Read(**/.keys/**)", "Edit(**/.keys/**)",
-                        "Bash(printenv *)", "Bash(env)", "Bash(*.keys*)"]}}
+        "deny": list(dict.fromkeys(deny))}}
 
 
 def render() -> dict[str, str]:

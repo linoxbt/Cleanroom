@@ -73,6 +73,10 @@
       "*LD_AUDIT*": "deny",
       "*DYLD_*": "deny",
       "*BASH_ENV*": "deny",
+      "*SHELLOPTS*": "deny",
+      "*BASHOPTS*": "deny",
+      "*BASH_FUNC*": "deny",
+      "*export -f*": "deny",
       "chmod *ws-foreman/factory*": "deny",
       "chmod *ws-foreman/bin*": "deny"
     },

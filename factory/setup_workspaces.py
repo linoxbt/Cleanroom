@@ -51,13 +51,24 @@ EXAMINER_TOOLS = ["cleanroom_common.py", "fingerprint.py", "envelope.py", "probe
 KIT_SKIP = {".git", ".venv", "venv", "runs", "__pycache__", "node_modules"}
 BUILDER_TOOLS = ["selftest.py", "cleanroom_common.py"]
 
-FX = """#!/bin/bash
+FX = """#!/bin/bash -p
 # fx <script> [args...]: run a factory script with this workspace's keys loaded.
 # Keys never appear on the command line or in the room. The script runs in a clean
 # environment (env -i plus an allow-list) under the interpreter fixed at setup, so nothing the
 # caller sets (PATH, PYTHONPATH, LD_PRELOAD, BASH_ENV ...) reaches a process that holds a key.
+# -p (above): no functions, BASH_ENV, SHELLOPTS or BASHOPTS from the caller. Run through a
+# shell instead (`bash -x bin/fx`, `bash bin/fx`, `. bin/fx`) it is not privileged and stops
+# here, by a failed expansion that no imported function can intercept.
+if [[ $- != *p* || ${BASH_SOURCE[0]} != "$0" ]]; then
+  fx_refused=
+  ${fx_refused:?bin/fx must be run directly as bin/fx, not through a shell}
+fi
+set +xv
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IFS=$' \t\n'
+PATH="@PATH@"
+case ${BASH_SOURCE[0]} in */*) here=${BASH_SOURCE[0]%/*} ;; *) here=. ;; esac
+HERE="$(cd "$here/.." && pwd)"
 script="${1:-}"
 [[ -n $script ]] || { echo "USAGE fx <script> [args...]"; exit 3; }
 shift
@@ -66,7 +77,10 @@ path="$HERE/factory/$script"
 [[ -f $path ]] || { echo "USAGE no such factory script: $script"; exit 3; }
 run_env=("PATH=@PATH@")
 for name in HOME USER LOGNAME LANG LC_ALL LC_CTYPE TERM TMPDIR TZ XDG_RUNTIME_DIR \
-            DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT PLAYWRIGHT_BROWSERS_PATH; do
+            DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY \
+            DOCKER_DEFAULT_PLATFORM PLAYWRIGHT_BROWSERS_PATH NODE_PATH CLEAN_CHECK_PROBE_IMAGE \
+            HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
+            SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE NODE_EXTRA_CA_CERTS; do
   [[ -n ${!name:-} ]] && run_env+=("$name=${!name}")
 done
 # the caller's CLEANROOM_* settings (probe URL, reset address), then this workspace's setup file
@@ -198,6 +212,19 @@ def unlink_planted(path: Path) -> None:
             return
 
 
+def drop_links(tree: Path) -> None:
+    """Remove every link inside tree. A seat that swaps one of its tools for a link
+    (`.cleanroom/selftest.py -> ../ws-examiner/probes/p.py`) would otherwise have the next
+    setup run copy over, and re-mode, the file the link points at."""
+    if not tree.is_dir() or tree.is_symlink():
+        return
+    for top, dirs, files in os.walk(tree, followlinks=False):
+        for name in dirs + files:
+            p = Path(top) / name
+            if p.is_symlink():
+                p.unlink()
+
+
 def write(path: Path, text: str, mode: int | None = None) -> None:
     unlink_planted(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +266,7 @@ def copy_tools(src: Path, dest: Path, names: list[str] | None, seal: bool = True
     """Copy factory tools into a seat's workspace. With seal=False the caller adds files
     (command card, mandate) to dest first and calls seal_readonly(dest) itself."""
     unlink_planted(dest)
+    drop_links(dest)
     make_writable(dest)
     dest.mkdir(parents=True, exist_ok=True)
     if names is None:
@@ -365,6 +393,7 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
     for d in ("logs", "job", "rulings"):
         unlink_planted(wf / d)
         (wf / d).mkdir(exist_ok=True)
+    unlink_planted(wf / "rulings" / "RULINGS.md")
     if not (wf / "rulings" / "RULINGS.md").exists():
         shutil.copy2(HERE / "templates" / "RULINGS.md", wf / "rulings" / "RULINGS.md")
     seats = {"Foreman": {"role": "foreman", "workdir": str(wf)},
@@ -406,6 +435,7 @@ def setup(root: Path, repo: str, human: str, fresh: bool, rotate: bool,
         unlink_planted(we / d)
         (we / d).mkdir(exist_ok=True)
         keep = we / d / ".gitkeep"
+        unlink_planted(keep)
         keep.touch()
     copy_tools(HERE, we / "factory", EXAMINER_TOOLS)
     make_writable(we / "bin")

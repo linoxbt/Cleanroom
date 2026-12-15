@@ -155,20 +155,27 @@ def export_commit_folder(repo: Path, sha: str, folder: str, dest: Path) -> Path:
 
 
 SERVE_NETWORK = "cleanroom-serve"
+# Pinned, so the Builder's tool rules and the audit can name it (they deny and flag 172.16.0.0/12);
+# Docker's own choice can fall in 10/8 or 192.168/16 under custom address pools.
+SERVE_SUBNET = "172.31.250.0/24"
 _NO_EGRESS = "com.docker.network.bridge.enable_ip_masquerade"
 
 
 def ensure_serve_network(log: Path | None = None) -> str:
     """The serve network: host port publishing works, outbound traffic has no route."""
-    p = subprocess.run(["docker", "network", "inspect", "-f", "{{json .Options}}", SERVE_NETWORK],
+    p = subprocess.run(["docker", "network", "inspect", "-f",
+                        "{{json .Options}}|{{range .IPAM.Config}}{{.Subnet}} {{end}}", SERVE_NETWORK],
                        capture_output=True, text=True)
     if p.returncode == 0:
-        opts = json.loads(p.stdout or "{}") or {}
+        raw_opts, _, subnets = (p.stdout or "").strip().partition("|")
+        if subnets.split() != [SERVE_SUBNET]:
+            raise _Failed(f"network {SERVE_NETWORK} is not on {SERVE_SUBNET}; remove it and retry")
+        opts = json.loads(raw_opts or "{}") or {}
         if opts.get(_NO_EGRESS) == "false":
             return SERVE_NETWORK
         raise _Failed(f"network {SERVE_NETWORK} exists but allows outbound traffic; remove it and retry")
     _run(["docker", "network", "create", "--label", "cleanroom=svc", "-o", f"{_NO_EGRESS}=false",
-          SERVE_NETWORK], log)
+          "--subnet", SERVE_SUBNET, SERVE_NETWORK], log)
     return SERVE_NETWORK
 
 

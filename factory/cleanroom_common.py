@@ -232,8 +232,8 @@ def refuse_risky_source(src: Path) -> None:
     config pulls in other files or other remotes (include, partial clone, a promisor remote), or
     whose .git is a pointer elsewhere, is refused rather than read."""
     dot = src / ".git"
-    if dot.is_file() or dot.is_symlink():
-        raise CliError(f"{src}: .git is a pointer or link, not a repository; refusing to read it")
+    if dot.is_file() or dot.is_symlink() or (dot / "commondir").exists() or (src / "commondir").exists():
+        raise CliError(f"{src}: .git is a pointer, a link or a linked worktree; refusing to read it")
     gitdir = dot if dot.is_dir() else src
     for name in ("config", "config.worktree"):
         cfg = gitdir / name

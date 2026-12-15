@@ -85,6 +85,9 @@ CASES = {
         ("shell", "ln -s /factory f", "deny"),
         ("shell", "mkdir x && ln -s .. x/up", "deny"),
         ("shell", "curl -s http://172.18.0.2:8000/", "deny"),
+        ("shell", "/usr/bin/ln -s -t . /factory", "deny"),             # review 4, H2
+        ("shell", "node -e \"require('fs').symlinkSync('/factory','f')\"", "deny"),
+        ("shell", "curl -s http://172.31.250.2:8000/", "deny"),
         ("shell", "npm install && npm test", "allow"),
         ("shell", "git log --oneline -5", "allow"),
     ],
@@ -106,6 +109,8 @@ CASES = {
         ("edit", "/factory/ws-examiner/bin/fx", "deny"),
         ("shell", "LD_PRELOAD=./x.so bin/fx fingerprint.py export", "deny"),   # review 3, B-3
         ("shell", "BASH_ENV=a.sh bin/fx fingerprint.py export", "deny"),
+        ("shell", "env SHELLOPTS=xtrace bin/fx fingerprint.py export", "deny"),   # review 4, M2
+        ("shell", "f(){ :; }; export -f f; bin/fx fingerprint.py export", "deny"),
     ],
     "foreman": [
         ("external_directory", "/factory/ws-builder/*", "allow"),
@@ -340,6 +345,31 @@ def test_fx_runs_scripts_in_a_clean_fixed_environment(run, tmp_path, product_rep
         " repr(os.environ.get('CLEANROOM_TRACK')))\n")
     out = subprocess.run([str(we / "bin" / "fx"), "fingerprint.py"], capture_output=True, text=True).stdout.split()
     assert out[0] == salt and out[1] == "None" and " ".join(out[2:]) == "'x y'"
+
+
+def test_fx_refuses_to_run_through_a_shell(run, tmp_path, product_repo):
+    """Review 4, M2: tracing, imported functions and sourcing cannot reach the keys."""
+    root = tmp_path / "s"
+    assert setup_run(run, root, product_repo).returncode == 0
+    wf = root / "ws-foreman"
+    (wf / "factory" / "warden.py").write_text("import os\nprint('RAN', len(os.environ.get('WARDEN_KEY', '')))\n")
+    key = next(line.split("=", 1)[1] for line in (wf / ".keys" / "cleanroom.env").read_text().splitlines()
+               if line.startswith("WARDEN_KEY="))
+
+    def sh(cmd, env=None):
+        p = subprocess.run(["bash", "-c", cmd], cwd=wf, capture_output=True, text=True,
+                           env={**os.environ, **(env or {})})
+        return p.stdout + p.stderr
+    assert "RAN 64" in sh("bin/fx warden.py")                  # run directly, as the card says
+    # through a shell: refused before any key is read
+    for cmd in ("bash -x bin/fx warden.py", "bash bin/fx warden.py", ". bin/fx warden.py"):
+        out = sh(cmd)
+        assert key not in out and "RAN" not in out and "run directly" in out, cmd
+    # caller settings that would trace or replace its commands: ignored, nothing is shown
+    for cmd, env in [("bin/fx warden.py", {"SHELLOPTS": "xtrace"}),
+                     ("exec(){ printf '%s\\n' \"$@\"; }; export -f exec; bin/fx warden.py", None)]:
+        out = sh(cmd, env)
+        assert key not in out and "RAN 64" in out, cmd
 
 
 def test_fx_runs_real_warden(run, tmp_path, product_repo):
@@ -733,3 +763,15 @@ def test_setup_does_not_follow_links_a_seat_planted(run, tmp_path, product_repo)
     assert (victim / "keep.txt").read_text() == "keep\n" and sorted(os.listdir(victim)) == ["keep.txt"]
     assert not (wb / ".cleanroom").is_symlink() and (wb / ".cleanroom" / "COMMANDS.md").is_file()
     assert not (we / "bin").is_symlink() and (we / "bin" / "fx").is_file()
+    # a link inside a copied folder (one tool swapped for a link to a probe) is removed too
+    (wb / ".cleanroom").chmod(0o755)
+    (wb / ".cleanroom" / "selftest.py").unlink()
+    (wb / ".cleanroom" / "selftest.py").symlink_to(probe)
+    (we / "factory").chmod(0o755)
+    (we / "factory" / "envelope.py").chmod(0o644)
+    (we / "factory" / "envelope.py").unlink()
+    (we / "factory" / "envelope.py").symlink_to(victim / "keep.txt")
+    assert setup_run(run, root, product_repo).returncode == 0
+    assert probe.read_text() == "# probe\n" and (victim / "keep.txt").read_text() == "keep\n"
+    assert not (wb / ".cleanroom" / "selftest.py").is_symlink()
+    assert not (we / "factory" / "envelope.py").is_symlink()

@@ -69,8 +69,19 @@ verdict() {  # verdict PASS|FAIL detail...
 log() { echo "+ $*" >> "$LOG"; "$@" >> "$LOG" 2>&1; }
 
 # 1. fresh clone and structural checks
-log git clone --quiet --no-local "$REPO" "$TMP/clone" || usage "cannot clone $REPO"
-log git -C "$TMP/clone" -c advice.detachedHead=false checkout --quiet "$REF" || usage "ref $REF not found"
+# The Builder's repository config can name programs (fsmonitor, hooks, filters): none runs here,
+# and no system or global config, include, partial clone or lazy fetch is honoured.
+HARDEN=(-c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false
+        -c diff.external= -c protocol.allow=never -c protocol.file.allow=always)
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
+unset GIT_DIR GIT_WORK_TREE GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_EXTERNAL_DIFF
+if [[ -e $REPO/.git/commondir || -f $REPO/.git || -L $REPO/.git ]] || \
+   grep -Eiqs '^[[:space:]]*(\[[[:space:]]*include|(promisor|partialclone|partialclonefilter|worktreeconfig)[[:space:]]*=)' \
+     "$REPO/.git/config" "$REPO/config"; then
+  usage "$REPO uses a git pointer, include or partial clone; refusing to clone it"
+fi
+log git "${HARDEN[@]}" clone --quiet --no-local "$REPO" "$TMP/clone" || usage "cannot clone $REPO"
+log git -C "$TMP/clone" "${HARDEN[@]}" -c advice.detachedHead=false checkout --quiet "$REF" || usage "ref $REF not found"
 DIR="$TMP/clone/$FOLDER"
 [[ -d $DIR ]] || verdict FAIL "reason=folder-missing-at-$REF"
 [[ -f $DIR/Dockerfile ]] || verdict FAIL "reason=no-Dockerfile"
