@@ -43,6 +43,17 @@ Everything below runs on the build machine. Commands assume this factory repo is
 - [ ] All three seats run on the host (AM-24). The walls are the OpenCode rules plus the audit, so the self-tests run with `--host`, and their OS-level WARNINGS are expected. Say so in FACTORY.md.
 - [ ] New room with all three agents. Run the wall proofs in `docs/SEATS.md` §4 as tool calls from each seat (A4, A5, A6, A14).
 - [ ] Examiner: `bin/fx browser_check.py --expect-offline` → `BROWSER PASS ... offline=yes` (A15). If it reports UNAVAILABLE, record the fallback line in `factory/READY.md`.
+- [ ] Served-product network (review 2). After the first `svc.py up`, from a terminal (not a seat):
+  `docker run --rm --network cleanroom-serve <any image with getent> getent hosts example.com` must
+  print nothing, and a request from such a container to the host's address on that network
+  (`docker network inspect cleanroom-serve -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`) must not
+  reach a server you start on the host. If the host is reachable, stop new connections from that
+  network to the host as root:
+  `iptables -I INPUT -s <cleanroom-serve subnet> -m conntrack --ctstate NEW -j DROP`
+  (the probes still arrive through the published ports, and the product's replies are not new
+  connections), then re-run the serve test in `factory/tests/test_svc_clean.py`. If the name
+  resolves, note it: reading anything sent that way needs a DNS server on the internet that the
+  Builder controls. Record both results in `factory/READY.md`.
 
 ## 4. Transcript format (A10)
 

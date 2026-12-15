@@ -455,7 +455,7 @@ Operating parameters
 
 ---
 
-## Official kickoff kit reconciliation (AM-19 to AM-30, Dec 14–15)
+## Official kickoff kit reconciliation (AM-19 to AM-31, Dec 14–15)
 
 The organizers published the kickoff kit at kick-off: `band-ai/starfield-buildathon-2026`, commit
 `4c87496` (2026-12-14), with `docs/participant-guide.md`, which calls itself "the authoritative
@@ -476,6 +476,7 @@ disagree, **the guide wins**. The task material itself stays outside this repo.
 | AM-28 | Standing instructions from outside the room (a global `CLAUDE.md`/`AGENTS.md`, skills) count as mandate; memory from practice runs is human input. | Partly covered (skill tool denied). | Day 0: set `OPENCODE_DISABLE_CLAUDE_CODE=1`, no global AGENTS.md, empty OpenCode sessions for R1 (`--fresh`, fresh room). |
 
 | AM-30 | Independent code review, Dec 15 (11 findings: 2 high, 5 medium, 4 low). | See `factory/READY.md`, Review log. | Served products have no outbound route; the audit fingerprints Builder tool output, follows `cd` and globs, re-checks delivered tickets against the warden rules, flags changes to seat tools and repeated sealed lines; the warden folds Unicode and refuses repeated JSON keys; the sealed split is re-derived and covers helper files; seat tools are read-only. |
+| AM-31 | Second independent review, Dec 15 (1 critical, 4 high, 6 medium, 2 low, plus residuals of earlier findings). | See `factory/READY.md`, second-pass review log. | Setup works for any user; factory scripts never run git inside the Builder's repository; keys reach only the scripts that use them; the audit parses real shell forms, mirrors the seats' tool rules, scores only foreign tool output, checks untagged tickets, reads OpenCode and OpenAI tool shapes, and flags Builder contact with the served product; the Builder's rules deny the serve ports. |
 | AM-29 | The event asks for MIT-compliant submissions; the spec makes the submission repo MIT. | The seed copied this repo's Apache 2.0 `LICENSE` as-is, so `package_check.py` failed on every seed. | `SEED_MANIFEST` maps `docs/templates/LICENSE.MIT` to `LICENSE`. This factory repo stays Apache 2.0, the kit's licence. Test: `test_seed_export_from_this_repo`. |
 
 Gate map, before submitting (R2):
@@ -516,6 +517,7 @@ words, endpoints, fields, codes, languages or framework names.
 | all three | Header lines 3–4: `Provider:` and `Effort:` | AM-25 |
 | foreman.md | Design gate: when the milestone has a user interface, block a design that leaves out its loading, empty, error or success states, or its narrow or wide layout | AM-30 |
 | examiner.md | The split seed is the milestone number, taken by the script itself (the `--seed` flag is gone) | AM-30 |
+| foreman.md | Post each ticket as `[TICKET]` followed by the warden's stamped output | AM-31 |
 
 ## Rehearsal findings (BAND-less run, Dec 12)
 

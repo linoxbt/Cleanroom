@@ -93,9 +93,10 @@ breaches.
 Accepted after the second pass (documented, low):
 - Numbers spelled out in words pass rule 4. Rule 5 still fingerprints the sentence they sit in.
 - `envelope.py open --runner` runs the command the Examiner names; the command is in the room.
-- In host mode a served product could still resolve names or reach the host's own listeners
-  through its network's gateway (no route to the internet). Using that needs code planted in the
-  product and a listener on the host the Builder starts; the Builder's tool rules deny
-  container runtimes, and in the BAND Docker sandboxes (the intended setup) each seat has its own
-  network. Day-0 check on the run machine: `docker run --rm --network cleanroom-serve <image>
-  getent hosts example.com` should fail.
+- Open on the run machine until checked (medium): a served product has no route to the internet,
+  but it may still resolve names through Docker's DNS and reach listeners on the host through its
+  network's gateway. The seats run on the host (AM-24), so a Builder that planted code in the
+  product and ran a listener could receive probe traffic. Doing so takes deliberate code in two
+  places, which the room record shows, and anything the Builder then reads back is scored by the
+  tool-output check. The Day-0 checklist (`docs/DAY0.md` §3) tests both paths on the real machine
+  and gives the host firewall rule that closes them. This container could not run that test.
