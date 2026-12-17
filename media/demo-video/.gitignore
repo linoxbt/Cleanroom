@@ -1,0 +1,14 @@
+# generated or downloaded: rebuild with ./build.sh
+*.mp4
+*.wav
+!vo/*.wav
+segs/
+stills/
+check/
+model/
+tts/
+cues.json
+web/node_modules/
+web/package-lock.json
+web/fonts/
+web/timeline.js

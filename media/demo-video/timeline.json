@@ -1,0 +1,219 @@
+{
+ "fps": 30,
+ "total": 218.365,
+ "scenes": [
+  {
+   "name": "open",
+   "start": 0.0,
+   "end": 12.0
+  },
+  {
+   "name": "problem",
+   "start": 12.0,
+   "end": 29.075
+  },
+  {
+   "name": "band",
+   "start": 29.075,
+   "end": 52.745
+  },
+  {
+   "name": "wall",
+   "start": 52.745,
+   "end": 75.155
+  },
+  {
+   "name": "ticket",
+   "start": 75.155,
+   "end": 105.281
+  },
+  {
+   "name": "sealed",
+   "start": 105.281,
+   "end": 124.703
+  },
+  {
+   "name": "room",
+   "start": 124.703,
+   "end": 159.459
+  },
+  {
+   "name": "audit",
+   "start": 159.459,
+   "end": 181.558
+  },
+  {
+   "name": "proof",
+   "start": 181.558,
+   "end": 200.101
+  },
+  {
+   "name": "close",
+   "start": 200.101,
+   "end": 218.365
+  }
+ ],
+ "lines": [
+  {
+   "id": "L01",
+   "scene": "open",
+   "start": 1.0,
+   "dur": 2.069,
+   "text": "Our builder never saw a single test."
+  },
+  {
+   "id": "L02",
+   "scene": "open",
+   "start": 3.769,
+   "dur": 1.771,
+   "text": "Not one. And we can prove it."
+  },
+  {
+   "id": "L03",
+   "scene": "problem",
+   "start": 12.9,
+   "dur": 6.976,
+   "text": "When an AI agent writes the code and can see the tests, it learns the tests. The checks pass. The product doesn't."
+  },
+  {
+   "id": "L04",
+   "scene": "problem",
+   "start": 20.776,
+   "dur": 6.699,
+   "text": "Hidden tests close that gap, but only if they stay hidden. One leaked sentence is enough to teach to the test."
+  },
+  {
+   "id": "L05",
+   "scene": "band",
+   "start": 29.975,
+   "dur": 6.741,
+   "text": "Cleanroom is a dark factory. Three AI seats share one BAND room, and one human message starts the run."
+  },
+  {
+   "id": "L06",
+   "scene": "band",
+   "start": 37.416,
+   "dur": 5.44,
+   "text": "The Foreman coordinates. The Builder writes the product. The Examiner writes and runs the checks."
+  },
+  {
+   "id": "L07",
+   "scene": "band",
+   "start": 43.556,
+   "dur": 7.189,
+   "text": "After the dispatch, no person touches the product. And nothing the Examiner knows about its checks ever reaches the Builder."
+  },
+  {
+   "id": "L08",
+   "scene": "wall",
+   "start": 53.645,
+   "dur": 4.843,
+   "text": "That promise is held in five layers, so no single control is trusted on its own."
+  },
+  {
+   "id": "L09",
+   "scene": "wall",
+   "start": 59.088,
+   "dur": 13.867,
+   "text": "Separate workspaces, with tool rules that deny every path across the wall. A warden that checks every ticket. A sealed set of probes. A product served by address, never by source. And an audit of the entire room."
+  },
+  {
+   "id": "L10",
+   "scene": "ticket",
+   "start": 76.055,
+   "dur": 8.0,
+   "text": "When the Examiner finds a failure, it can't tell the Builder what it tried. It files a ticket that quotes the requirement, never the probe."
+  },
+  {
+   "id": "L11",
+   "scene": "ticket",
+   "start": 85.355,
+   "dur": 8.789,
+   "text": "The warden checks every draft against salted fingerprints of the Examiner's probes. This draft names the probe's secret retry key. Blocked."
+  },
+  {
+   "id": "L12",
+   "scene": "ticket",
+   "start": 95.444,
+   "dur": 7.637,
+   "text": "Rewritten in the requirement's own words, it passes, and it carries a signed stamp. The Builder acts only on stamped tickets."
+  },
+  {
+   "id": "L13",
+   "scene": "sealed",
+   "start": 106.181,
+   "dur": 10.005,
+   "text": "Some probes are held back from the build entirely. The sealed set is chosen by the milestone number, and its hash is posted in the room before any code is written."
+  },
+  {
+   "id": "L14",
+   "scene": "sealed",
+   "start": 116.986,
+   "dur": 5.717,
+   "text": "At the end, it's opened once, and checked against that hash. No hand-picking. No quiet edits."
+  },
+  {
+   "id": "L15",
+   "scene": "room",
+   "start": 126.303,
+   "dur": 9.387,
+   "text": "This is the room. One dispatch from a human, then three seats at work. Work orders, design notes, findings, warden blocks, stamped tickets, and fixes."
+  },
+  {
+   "id": "L16",
+   "scene": "room",
+   "start": 137.19,
+   "dur": 5.269,
+   "text": "Every message and every tool call is in the export, and the export ships with the submission."
+  },
+  {
+   "id": "L17",
+   "scene": "audit",
+   "start": 160.359,
+   "dur": 9.771,
+   "text": "Afterward, the barrier audit replays the whole room. It re-checks everything the Builder received against the fingerprints, and every tool call against each seat's walls."
+  },
+  {
+   "id": "L18",
+   "scene": "audit",
+   "start": 171.23,
+   "dur": 8.128,
+   "text": "A clean room passes, with zero leaks. Slip one probe detail to the Builder, and the audit fails, without ever printing the secret."
+  },
+  {
+   "id": "L19",
+   "scene": "proof",
+   "start": 182.458,
+   "dur": 5.056,
+   "text": "Every stage of the product builds and runs in a clean container, with no network at all."
+  },
+  {
+   "id": "L20",
+   "scene": "proof",
+   "start": 188.314,
+   "dur": 9.387,
+   "text": "And the factory itself is plain, tested code. Seven hundred and forty-five tests, five rounds of independent review, and every finding logged."
+  },
+  {
+   "id": "L21",
+   "scene": "close",
+   "start": 201.001,
+   "dur": 5.099,
+   "text": "The mandates never name the task, so the same three seats can build the next product, too."
+  },
+  {
+   "id": "L22",
+   "scene": "close",
+   "start": 207.5,
+   "dur": 0.832,
+   "text": "Cleanroom."
+  },
+  {
+   "id": "L23",
+   "scene": "close",
+   "start": 209.732,
+   "dur": 2.133,
+   "text": "Build in the dark. Prove it in the light."
+  }
+ ]
+}

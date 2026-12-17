@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Cleanroom</title>
+<style>
+@font-face{font-family:G;src:url(fonts/grotesk.woff2) format('woff2');font-weight:300 700}
+@font-face{font-family:I;src:url(fonts/inter.woff2) format('woff2');font-weight:100 900}
+@font-face{font-family:M;src:url(fonts/mono.woff2) format('woff2');font-weight:100 800}
+:root{--bg:#04060c;--panel:#0a1120;--panel2:#0d1628;--line:#1a2436;--line2:#243049;--text:#e8eef7;--muted:#7f8ca6;--dim:#4a5670;
+  --mint:#5bf0c8;--ice:#6ea8ff;--amber:#ffb547;--red:#ff4d5e;--lav:#c3a6ff}
+*{box-sizing:border-box}
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--bg);color:var(--text);font-family:I,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+#stage{position:absolute;inset:0;overflow:hidden;background:var(--bg)}
+canvas{position:absolute;left:0;top:0}
+#scenes{position:absolute;inset:0}
+.scene{position:absolute;inset:0;display:none;will-change:transform,opacity}
+.a{position:absolute}
+.g{font-family:G,sans-serif}
+.m{font-family:M,monospace}
+.panel{background:linear-gradient(180deg,rgba(16,25,44,.92),rgba(9,15,28,.92));border:1px solid var(--line2);border-radius:22px;
+  box-shadow:0 30px 80px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.04)}
+.kicker{font:600 17px/1 I;letter-spacing:.28em;text-transform:uppercase;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:12px;padding:12px 22px;border-radius:999px;border:1px solid var(--line2);
+  background:rgba(13,22,40,.85);font:600 21px/1 I;color:var(--text);white-space:nowrap}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.term{background:#060b15;border:1px solid var(--line2);border-radius:18px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.term .bar{height:44px;display:flex;align-items:center;gap:9px;padding:0 18px;background:#0b1323;border-bottom:1px solid var(--line)}
+.term .bar i{width:12px;height:12px;border-radius:50%;background:#26324a;display:block}
+.term .bar span{margin-left:14px;font:500 16px/1 M;color:var(--muted)}
+.term pre{margin:0;padding:22px 28px;font:500 21px/1.55 M;color:#c9d4e6;white-space:pre-wrap;word-break:break-word}
+.ok{color:var(--mint)} .bad{color:var(--red)} .warn{color:var(--amber)} .mut{color:var(--muted)} .ice{color:var(--ice)}
+.caret{display:inline-block;width:11px;height:22px;background:var(--mint);vertical-align:-3px;margin-left:2px}
+#hud{position:absolute;inset:0;pointer-events:none}
+#chapter{left:96px;top:58px;display:flex;align-items:center;gap:16px;font:600 17px/1 I;letter-spacing:.3em;color:var(--muted)}
+#chapter b{font:600 17px/1 M;color:var(--mint);letter-spacing:.1em}
+#chapter s{display:block;width:38px;height:1px;background:var(--line2);text-decoration:none}
+#mark{right:96px;top:46px;display:flex;align-items:center;gap:14px;font:600 18px/1 G;letter-spacing:.32em;color:#c9d4e6}
+#prog{left:96px;right:96px;bottom:34px;height:2px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden}
+#prog div{height:100%;width:0;background:linear-gradient(90deg,var(--mint),var(--ice))}
+#cap{position:absolute;left:0;right:0;bottom:70px;display:flex;justify-content:center;pointer-events:none}
+#cap div{max-width:1400px;padding:14px 30px;border-radius:16px;background:rgba(4,7,14,.66);border:1px solid rgba(255,255,255,.06);
+  font:500 30px/1.38 I;color:#eef3fa;text-align:center;letter-spacing:.005em;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#grain{width:1920px;height:1080px;opacity:.075;mix-blend-mode:overlay;pointer-events:none}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 75% 70% at 50% 48%,transparent 55%,rgba(0,0,0,.62) 100%)}
+#flash{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 45%,rgba(220,255,245,.9),rgba(91,240,200,.25) 45%,transparent 75%)}
+#rflash{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%,rgba(255,77,94,.35),rgba(255,77,94,.08) 50%,transparent 80%)}
+#black{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+</style></head>
+<body><div id="stage">
+<canvas id="bg" width="1920" height="1080"></canvas>
+<div id="scenes"></div>
+<div id="hud">
+  <div id="chapter" class="a"><b></b><s></s><span></span></div>
+  <div id="mark" class="a"></div>
+  <div id="prog" class="a"><div></div></div>
+</div>
+<div id="cap"><div></div></div>
+<div id="rflash"></div>
+<div id="flash"></div>
+<div id="vig"></div>
+<canvas id="grain" width="640" height="360"></canvas>
+<div id="black"></div>
+</div>
+<script src="timeline.js"></script>
+<script src="app.js"></script>
+</body></html>
